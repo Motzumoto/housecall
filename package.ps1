@@ -24,5 +24,5 @@ foreach ($c in $crates) {
   "$($c.name) $($c.version): $($c.license)`n$($c.repository)`n`n$(($texts | Get-Content -Raw) -join "`n`n")" | Set-Content "$out\licenses\rust-$($c.name).txt"
 }
 Compress-Archive $out "$dist\$name.zip"
-"$((Get-FileHash "$dist\$name.zip").Hash.ToLower())  $name.zip" | Set-Content "$dist\$name.zip.sha256"
+"$((Get-FileHash "$dist\$name.zip").Hash.ToLower())  $name.zip`n" | Set-Content -NoNewline "$dist\$name.zip.sha256"
 Get-Item "$dist\$name.zip*"
