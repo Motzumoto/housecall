@@ -1,6 +1,6 @@
 // node test.js
 import assert from 'node:assert/strict';
-import { isHomeAddress, isLoopback, hostAllowed, toolItem } from './lib.js';
+import { isHomeAddress, isLoopback, isTailscale, hostAllowed, toolItem } from './lib.js';
 import { md } from './public/md.js';
 
 for (const a of ['127.0.0.1', '::1', '::ffff:192.168.1.7', '10.8.0.2', '172.16.0.1', '172.31.9.9']) assert(isHomeAddress(a), a);
@@ -8,6 +8,11 @@ for (const a of ['100.64.0.1', '25.1.2.3', '8.8.8.8', '172.32.0.1', '192.169.0.1
 assert(!isLoopback('192.168.1.20'));
 assert(hostAllowed('192.168.1.20:8470', 8470, 'PC') && hostAllowed('localhost:8470', 8470, 'PC') && hostAllowed('pc.local:8470', 8470, 'PC'));
 assert(!hostAllowed('evil.com:8470', 8470, 'PC') && !hostAllowed('192.168.1.20.evil.com:8470', 8470, 'PC') && !hostAllowed(undefined, 8470, 'PC'));
+
+for (const a of ['100.64.0.1', '100.127.255.254', '::ffff:100.101.2.3']) assert(isTailscale(a), a);
+for (const a of ['100.63.0.1', '100.128.0.1', '10.0.0.1', '100.64.0.1.evil.com', undefined]) assert(!isTailscale(a), a);
+for (const h of ['100.101.2.3:8470', 'my-pc.tail1234.ts.net:8470']) assert(hostAllowed(h, 8470, 'PC', true) && !hostAllowed(h, 8470, 'PC'), h); // only while it is on
+assert(!hostAllowed('my-pc.tail1234.ts.net.evil.com:8470', 8470, 'PC', true) && !hostAllowed('evil.com:8470', 8470, 'PC', true));
 
 assert.equal(toolItem({ id: '1', name: 'Read', input: { file_path: 'C:\\a\\b.txt' } }).label, 'Read b.txt');
 assert.equal(toolItem({ id: '1', name: 'Bash', input: { command: 'ls', description: 'List files' } }).label, 'List files');

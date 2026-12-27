@@ -81,7 +81,8 @@ Invoke-Tool icacls.exe "$data\private" /inheritance:r /grant:r '*S-1-5-18:(OI)(C
 $bytes = New-Object byte[] 32; $rng = [Security.Cryptography.RandomNumberGenerator]::Create(); $rng.GetBytes($bytes); $rng.Dispose()
 [IO.File]::WriteAllText("$data\link.txt", -join ($bytes | ForEach-Object { $_.ToString('x2') }))
 
-$home_ = '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'
+# 100.64.0.0/10 is Tailscale. Housecall itself refuses it until it is turned on in Settings.
+$home_ = '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '100.64.0.0/10'
 New-NetFirewallRule -Group Housecall -DisplayName 'Housecall page' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8470 -Program "$to\node.exe" -RemoteAddress $home_ | Out-Null
 New-NetFirewallRule -Group Housecall -DisplayName 'Housecall secure page' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 443 -Program "$to\node.exe" -RemoteAddress $home_ | Out-Null
 New-NetFirewallRule -Group Housecall -DisplayName 'Housecall screen' -Direction Inbound -Action Allow -Protocol UDP -LocalPort 8480-8499 -Program "$to\node.exe" -RemoteAddress $home_ | Out-Null

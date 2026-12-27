@@ -2,7 +2,6 @@
 import net from 'node:net';
 import { randomInt, randomUUID } from 'node:crypto';
 import dc from 'node-datachannel';
-import { isHomeAddress } from './lib.js';
 
 const PIPE = `\\\\.\\pipe\\${process.env.HOUSECALL_PIPE || 'housecall'}`;
 const FIRST_PORT = Number(process.env.HOUSECALL_MEDIA || 8480);
@@ -31,7 +30,8 @@ function end(s) {
 export function closeScreen() { if (now) { try { now.live?.sendMessage('{"ev":"bye"}'); } catch { /* gone */ } end(now); } }
 closeScreen.answer = (id, sdp) => { if (now?.id !== id) return false; now.agree(sdp); now.pc.setRemoteDescription(sdp, 'answer'); return true; };
 
-export async function openScreen() {
+/** reachable(address) says which of this PC's addresses the phone may be told about. */
+export async function openScreen(reachable) {
   closeScreen(); // the newest device wins
   const s = now = { id: randomUUID(), ended: false };
   s.wait = setTimeout(() => end(s), 20_000);
@@ -98,7 +98,6 @@ export async function openScreen() {
     pc.onGatheringStateChange((g) => { if (g === 'complete') { clearTimeout(t); yes(pc.localDescription().sdp); } });
     pc.setLocalDescription('offer');
   }).catch((e) => { end(s); throw e; });
-  // offer only addresses on the home network
-  const lines = sdp.split(/\r?\n/).filter((l) => !l.startsWith('a=candidate') || isHomeAddress(l.split(' ')[4]));
+  const lines = sdp.split(/\r?\n/).filter((l) => !l.startsWith('a=candidate') || reachable(l.split(' ')[4]));
   return { id: s.id, sdp: lines.join('\r\n') };
 }

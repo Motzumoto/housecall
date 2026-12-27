@@ -1,7 +1,7 @@
 // Every Claude Code setting, plus CLAUDE.md, plugins, MCP servers and the raw file.
 import { $, api, button, confirmBox, el, toast } from './core.js';
 
-let data = null, home = {}, push = null, tab = 'settings', signOut = () => {};
+let data = null, home = {}, push = null, tail = null, tab = 'settings', signOut = () => {};
 export const onSignOut = (f) => { signOut = f; };
 const words = (k) => { const t = k.replace(/([a-z\d])([A-Z])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase()); return t[0] + t.slice(1).replace(/\b([A-Z])(?=[a-z])/g, (c) => c.toLowerCase()); };
 
@@ -75,7 +75,7 @@ const tabs = {
     const f = el('textarea', 'field code-field tall'); f.value = data.raw; f.setAttribute('aria-label', 'settings.json'); f.spellcheck = false;
     return [el('p', 'lead', 'The whole file. It can hold keys and tokens, so mind who can see your screen. A copy is kept before every change.'), f, el('div', 'actions', button('main', 'Save file', () => save({ raw: f.value })))];
   }],
-  app: ['Housecall', () => [...notifications(), ...address(), el('h3', '', 'This device'), el('p', 'lead', 'Signing out only affects this device. To change the password, follow the steps in the README.'), el('div', 'actions', button('quiet', 'Sign out', () => signOut()))]],
+  app: ['Housecall', () => [...notifications(), ...address(), ...tailscale(), el('h3', '', 'This device'), el('p', 'lead', 'Signing out only affects this device. To change the password, follow the steps in the README.'), el('div', 'actions', button('quiet', 'Sign out', () => signOut()))]],
 };
 const bytes = (k) => Uint8Array.from(atob(k.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
 function notifications() {
@@ -118,6 +118,18 @@ function address() {
   }
   return out;
 }
+function tailscale() {
+  const top = el('h3', '', 'Tailscale'); if (!tail) return [];
+  const about = el('p', 'lead', 'Lets your Tailscale devices open Housecall away from home. Anyone on your tailnet can then reach the sign-in page.');
+  const flip = async (on) => {
+    const away = /^100\.|\.ts\.net$/.test(location.hostname);
+    if (!on && !await confirmBox(away ? "You're connected over Tailscale. Turning it off cuts you off here until you're home." : 'Turn off Tailscale access? Devices using it are cut off.', 'Turn it off')) return;
+    try { tail = await api('/api/tailscale', 'POST', { on }); toast(on ? 'Tailscale is on.' : 'Tailscale is off.'); draw(true); } catch (e) { toast(e.message, true); }
+  };
+  const row = el('div', 'setting', el('div', 'setting-top', el('div', '', el('b', '', 'Allow Tailscale'), tail.address ? el('code', '', tail.address) : null), toggle('Allow Tailscale', tail.on, flip)));
+  if (!tail.address) row.append(el('p', '', "Tailscale isn't connected on this PC right now."));
+  return [top, about, row];
+}
 function draw(keep) {
   const top = $('config-in').scrollTop;
   $('tabs').replaceChildren(...Object.entries(tabs).filter(([, t]) => Array.isArray(t)).map(([id, [name]]) => { const b = button('tab', name, () => { tab = id; draw(); }); b.setAttribute('aria-current', id === tab ? 'page' : 'false'); return b; }));
@@ -129,7 +141,7 @@ export async function showConfig() {
   $('config-body').replaceChildren(el('p', 'none', 'Reading your settings'));
   try {
     data = await api('/api/settings');
-    [home, push] = await Promise.all([api('/api/home').catch(() => ({})), api('/api/push').then(async (p) => ({ ...p, mine: await (await navigator.serviceWorker?.getRegistration())?.pushManager?.getSubscription() })).catch(() => null)]);
+    [home, tail, push] = await Promise.all([api('/api/home').catch(() => ({})), api('/api/tailscale').catch(() => null), api('/api/push').then(async (p) => ({ ...p, mine: await (await navigator.serviceWorker?.getRegistration())?.pushManager?.getSubscription() })).catch(() => null)]);
     draw();
   } catch (e) { $('config-body').replaceChildren(el('p', 'error', e.message), button('quiet', 'Try again', showConfig)); }
 }

@@ -2,7 +2,7 @@
 const plain = (a) => String(a || '').replace(/^::ffff:/, '');
 export const isLoopback = (a) => /^127\./.test(plain(a)) || a === '::1';
 
-// Home network and router VPN ranges only. Tailscale (100.64/10) and Hamachi (25/8) are left out on purpose.
+// Home network and router VPN ranges only. Hamachi (25/8) is left out on purpose, and Tailscale has a switch of its own.
 export function isHomeAddress(a) {
   const ip = plain(a);
   if (isLoopback(a)) return true;
@@ -11,11 +11,17 @@ export function isHomeAddress(a) {
   return x === 10 || (x === 192 && y === 168) || (x === 172 && y >= 16 && y <= 31);
 }
 
-export function hostAllowed(host, port, pcName) {
+// Tailscale gives every device an address in 100.64.0.0/10.
+export function isTailscale(a) {
+  const m = /^100\.(\d+)\.\d+\.\d+$/.exec(plain(a));
+  return Boolean(m) && Number(m[1]) >= 64 && Number(m[1]) <= 127;
+}
+
+export function hostAllowed(host, port, pcName, tailscale = false) {
   const m = /^([^:]+):(\d+)$/.exec(host || '');
   if (!m || Number(m[2]) !== port) return false;
   const h = m[1].toLowerCase(), pc = pcName.toLowerCase();
-  return h === 'localhost' || h === pc || h === `${pc}.local` || isHomeAddress(h);
+  return h === 'localhost' || h === pc || h === `${pc}.local` || isHomeAddress(h) || (tailscale && (isTailscale(h) || /^[a-z\d-]+\.[a-z\d-]+\.ts\.net$/.test(h)));
 }
 
 const base = (p) => String(p).split(/[\\/]/).pop();

@@ -60,7 +60,9 @@ You need 64-bit Windows 10 (1809) or newer. Chats need [Claude Code](https://cla
 
 Use a VPN into your home network, such as the WireGuard server many routers have built in. Then open the same address as at home.
 
-Housecall only answers private home addresses (`10.x`, `172.16.x` to `172.31.x`, `192.168.x`). Tailscale and Hamachi hand out other addresses, so they are refused.
+**Tailscale** works too, once you allow it: install it on the PC and the phone, then turn on **Settings > Housecall > Allow Tailscale**. Open the address shown there. It is off by default, because everyone on your tailnet can then reach the sign-in page.
+
+Everything else is refused. Housecall only answers private home addresses (`10.x`, `172.16.x` to `172.31.x`, `192.168.x`), and Tailscale while it is on.
 
 ## https and notifications
 
@@ -70,7 +72,7 @@ Phones only allow notifications from an https address. If you have a domain at C
 2. On the PC, open `http://localhost:8470`, then **Settings > Housecall > Secure address**. Enter a name like `home.example.com` and the token.
 3. On the phone, open `https://home.example.com`. On iPhone, add it to the Home Screen and open it from there. Then turn on notifications in **Settings > Housecall**.
 
-The name points at your PC's home address, so it still only opens at home or over the VPN. The certificate comes from Let's Encrypt and renews itself. Give the PC a fixed address in your router, or change the DNS record when it moves. If the name doesn't open, your router may block names that point to home addresses ("DNS rebinding protection"): allow yours there.
+The name points at your PC's home address, so it still only opens at home or over a VPN into your home. It doesn't open over Tailscale, unless you set up a subnet router. The certificate comes from Let's Encrypt and renews itself. Give the PC a fixed address in your router, or change the DNS record when it moves. If the name doesn't open, your router may block names that point to home addresses ("DNS rebinding protection"): allow yours there.
 
 ## Safety
 

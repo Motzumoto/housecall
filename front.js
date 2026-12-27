@@ -8,7 +8,7 @@ import os from 'node:os';
 import dgram from 'node:dgram';
 import { randomBytes, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { isHomeAddress, isLoopback, hostAllowed, httpCode } from './lib.js';
+import { isHomeAddress, isLoopback, isTailscale, hostAllowed, httpCode } from './lib.js';
 import { openScreen, closeScreen } from './rtc.js';
 import { keepCertificate } from './cert.js';
 
@@ -41,6 +41,19 @@ function sessionKey(req) {
   return m && sha(m[1]);
 }
 const signedIn = (req) => Boolean(auth && auth.sessions[sessionKey(req)] > Date.now());
+
+// ---------- Tailscale, off until someone turns it on ----------
+const TAIL = path.join(DATA, 'tailscale.txt');
+let tailscale = fs.existsSync(TAIL);
+const far = new Set(); // connections that came in over it
+const reachable = (a) => isHomeAddress(a) || (tailscale && isTailscale(a));
+const tailAddress = () => Object.values(os.networkInterfaces()).flat().find((a) => a.family === 'IPv4' && isTailscale(a.address))?.address || '';
+const tailStatus = () => { const at = tailAddress(); return { on: tailscale, address: at && `http://${at}:${PORT}` }; };
+function setTailscale(on) {
+  if (on) fs.writeFileSync(TAIL, 'on'); else fs.rmSync(TAIL, { force: true });
+  tailscale = on;
+  if (!on) { closeScreen(); setTimeout(() => { if (!tailscale) for (const s of far) s.destroy(); }, 500); } // half a second, so whoever turned it off gets the answer
+}
 
 // ---------- page ----------
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' };
@@ -76,7 +89,7 @@ async function handle(req, res) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
   // stops other websites from reaching this page through the visitor's browser
-  const here = safe ? req.headers.host === home.name + (TLS === 443 ? '' : `:${TLS}`) : hostAllowed(req.headers.host, PORT, os.hostname());
+  const here = safe ? req.headers.host === home.name + (TLS === 443 ? '' : `:${TLS}`) : hostAllowed(req.headers.host, PORT, os.hostname(), tailscale);
   if (!here) return json(res, 403, { error: 'Open Housecall by its address on your home network.' });
   if (req.method !== 'GET' && req.headers.origin !== `http${safe ? 's' : ''}://${req.headers.host}`) return json(res, 403, { error: 'Blocked.' });
   if (req.method === 'GET' && FILES.has(url.pathname)) {
@@ -110,6 +123,12 @@ async function handle(req, res) {
   }
   if (!signedIn(req)) return json(res, 401, { error: 'Sign in first.' });
   if (url.pathname === '/api/logout' && post) { delete auth.sessions[sessionKey(req)]; saveAuth(); closeScreen(); return json(res, 200, {}); }
+  if (url.pathname === '/api/tailscale' && !post) return json(res, 200, tailStatus());
+  if (url.pathname === '/api/tailscale' && post) {
+    const { on } = await body(req); if (typeof on !== 'boolean') throw refuse(400, 'Bad request.');
+    setTailscale(on);
+    return json(res, 200, tailStatus());
+  }
   if (url.pathname === '/api/home' && !post) return json(res, 200, { ...home.status(), safe, canSetUp: isLoopback(from) });
   if (url.pathname === '/api/home/setup' && post) {
     if (!isLoopback(from)) return json(res, 403, { error: `Set this up on the PC itself, at http://localhost:${PORT}, so the key isn't sent in the open.` });
@@ -123,7 +142,7 @@ async function handle(req, res) {
     await home.setKey(String((await body(req)).key || '').trim());
     return json(res, 200, { ...home.status(), safe });
   }
-  if (url.pathname === '/api/screen/open' && post) return json(res, 200, await openScreen());
+  if (url.pathname === '/api/screen/open' && post) return json(res, 200, await openScreen(reachable));
   if (url.pathname === '/api/screen/answer' && post) { const { id, sdp } = await body(req); return json(res, 200, { ok: closeScreen.answer(id, String(sdp)) }); }
   if (url.pathname.startsWith('/api/')) return passOn(req, res);
   return json(res, 404, { error: 'Not found.' });
@@ -137,8 +156,13 @@ const answer = (req, res) => {
 };
 function serve(server, port) {
   server.requestTimeout = 0; // large uploads over a phone connection take a while
-  // Tailscale, Hamachi and the internet are dropped before they can say anything.
-  server.on('connection', (sock) => { if (!isHomeAddress(sock.remoteAddress)) sock.destroy(); });
+  // Hamachi, the internet, and Tailscale while it is off are dropped before they can say anything.
+  // A Tailscale address only counts when it also arrived on this PC's own Tailscale address.
+  server.on('connection', (sock) => {
+    if (isHomeAddress(sock.remoteAddress)) return;
+    if (!tailscale || !isTailscale(sock.remoteAddress) || !isTailscale(sock.localAddress)) return sock.destroy();
+    far.add(sock); sock.on('close', () => far.delete(sock));
+  });
   server.listen(port, '0.0.0.0', () => console.log(`${new Date().toISOString()} Housecall on port ${port}`));
   return server;
 }
