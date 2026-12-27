@@ -1,0 +1,16 @@
+{
+  "name": "housecall",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test.js"
+  },
+  "dependencies": {
+    "acme-client": "5.4.0",
+    "node-datachannel": "0.33.7",
+    "web-push": "4.0.0"
+  }
+}

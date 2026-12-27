@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>Housecall</title>
+<meta name="theme-color" content="#0d0b07">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Housecall">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="manifest" href="/app.webmanifest">
+<link rel="preload" href="/fonts/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<main id="gate" hidden>
+  <div class="gate-in">
+    <div id="gate-house"></div>
+    <h1>Housecall</h1>
+    <p id="gate-text"></p>
+    <form id="gate-form">
+      <label for="pw">Password</label>
+      <input id="pw" type="password" required>
+      <div id="pw2-row" hidden><label for="pw2">Same password again</label><input id="pw2" type="password" autocomplete="new-password"></div>
+      <p id="gate-error" class="error" role="alert"></p>
+      <button class="main" id="gate-go">Come in</button>
+    </form>
+    <footer>Made by <a href="https://motzumoto.com" target="_blank" rel="noopener">Motzumoto</a></footer>
+  </div>
+</main>
+
+<div id="app" hidden>
+  <aside id="side" aria-label="Chats">
+    <div id="house"></div>
+    <button class="main" id="new" type="button">New chat</button>
+    <nav id="list"></nav>
+    <p id="usage" hidden></p>
+    <div id="places">
+      <button type="button" id="go-screen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v12H3zM9 21h6M12 17v4"/></svg>Screen</button>
+      <button type="button" id="go-files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 2h10v11H3z"/></svg>Files</button>
+      <button type="button" id="go-config"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10M14 5h4v4h-4zM6 15h4v4H6z"/></svg>Settings</button>
+    </div>
+  </aside>
+  <div id="shade"></div>
+  <section id="room">
+    <header>
+      <button class="icon menu" type="button" aria-label="Show chats" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg></button>
+      <h1 id="title">New chat</h1>
+      <button id="options" type="button" aria-haspopup="dialog"><span id="options-name">Default</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button>
+    </header>
+    <p id="offline" role="status" hidden>Can't reach the PC. Trying again.</p>
+    <div id="scroll"><div id="log" aria-live="off"></div></div>
+    <button id="down" type="button" hidden>Jump to the latest</button>
+    <form id="compose">
+      <p id="send-error" class="error" role="alert"></p>
+      <div id="hints" hidden></div>
+      <div id="tray" hidden></div>
+      <div class="box">
+        <button id="attach" class="icon" type="button" aria-label="Attach photos or files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+        <input id="pick" type="file" multiple hidden>
+        <textarea id="text" rows="1" aria-label="Message" placeholder="Ask for something on the PC"></textarea>
+        <button id="go" type="submit" aria-label="Send" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-send" d="M12 19V5m-6 6 6-6 6 6"/><path class="i-stop" d="M8 8h8v8H8z"/></svg></button>
+      </div>
+    </form>
+  </section>
+  <section id="pc" hidden>
+    <header>
+      <button class="icon menu" type="button" aria-label="Show chats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg></button>
+      <div id="mons" role="group" aria-label="Monitors"></div>
+      <span id="stats"></span>
+      <button id="hands" class="quiet" type="button">Trackpad</button>
+      <button id="fit" class="icon" type="button" aria-label="Fill the screen" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+      <button id="sound" class="icon" type="button" aria-label="Sound" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4h4l5 4V6l-5 4zM16.500 9.500a4 4 0 0 1 0 5M19 7a8 8 0 0 1 0 10"/></svg></button>
+      <button id="keyboard" class="icon" type="button" aria-label="Keyboard" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18v11H3zM7 11h.01M11 11h.01M15 11h.01M8 15h8"/></svg></button>
+      <button id="pc-more" class="icon" type="button" aria-label="PC controls"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg></button>
+      <button id="pc-hide" class="icon" type="button" aria-label="Hide this bar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 14 5-5 5 5"/></svg></button>
+    </header>
+    <div id="locked" hidden><span></span><button id="wake" class="quiet" type="button">Sign in</button></div>
+    <div id="stage"><div id="plane"></div><canvas id="cursor" aria-hidden="true" hidden></canvas><p id="pc-note" role="status" hidden></p><button id="pc-back" type="button" aria-label="Show the bar" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button></div>
+    <div id="typing" hidden><input id="type" class="field" type="text" aria-label="Type on the PC" placeholder="Type here and it appears on the PC" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="enter"><div id="keys"></div></div>
+  </section>
+  <section id="config" hidden>
+    <header><button class="icon menu" type="button" aria-label="Show chats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg></button><h1>Settings</h1></header>
+    <nav id="tabs" aria-label="Settings pages"></nav>
+    <div id="config-in"><div id="config-body"></div></div>
+  </section>
+</div>
+<p id="toast" role="status" popover="manual" hidden></p>
+<div id="cat" role="img" aria-label="A cat" hidden><canvas></canvas></div>
+<button id="moth" type="button" tabindex="-1" aria-hidden="true" hidden><svg viewBox="0 0 40 30"><g class="wing l"><path d="M20 14C15 3 6 1 2 5c0 7 7 12 18 11Z"/><path d="M20 16C12 16 7 20 9 26c6 1 10-4 11-9Z"/><circle cx="9" cy="8" r="1.7"/></g><g class="wing r"><path d="M20 14C25 3 34 1 38 5c0 7-7 12-18 11Z"/><path d="M20 16c8 0 13 4 11 10-6 1-10-4-11-9Z"/><circle cx="31" cy="8" r="1.7"/></g><path class="body" d="M20 9c2 3 2 11 0 15-2-4-2-12 0-15Z"/><path class="feel" d="M19.500 10C18 6 16 5 14.500 4.500M20.500 10C22 6 24 5 25.500 4.500"/></svg></button>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

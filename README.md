@@ -1,0 +1,121 @@
+![Housecall on three phones: the chat list, a permission request, and the PC's screen](docs/housecall.png)
+
+# Housecall
+
+Your Windows PC on your phone. Start and answer Claude Code chats, look after the sessions already running in your terminals, open your files, and see and control the screen. It runs on your own PC and opens in the browser, with no Housecall account and no server in between.
+
+**[Download for Windows](https://github.com/Motzumoto/housecall/releases/latest)** · [Install](#install) · [Away from home](#away-from-home) · [Safety](#safety)
+
+> [!WARNING]
+> Whoever has your Housecall password can do anything on your PC. Use a long one, and never forward its ports on your router.
+
+## What it does
+
+The house is the chat list. Each window is a chat: **lit** while Claude works, **bright blue** when it needs you.
+
+| Chats | Files | Settings |
+|---|---|---|
+| ![A finished chat with a table and a link to a file](docs/chat.png) | ![Browsing a folder on the PC](docs/files.png) | ![Claude Code settings with a search box](docs/settings.png) |
+
+**Claude Code chats**
+- Chats run on the PC, so they keep going when you close the page.
+- Approve or refuse steps, answer questions and review plans from the phone.
+- Pick the model, effort, permission mode and folder for each chat.
+- Attach photos and files up to 2 GB. Tap a path in a reply to open that file.
+
+**Sessions in your terminals**
+- See the Claude Code sessions open in terminals on the PC and follow them live.
+- Send one a message, or open its terminal and press the keys yourself.
+
+**The screen**
+- Up to three monitors with sound, at up to 60 fps, encoded by your graphics card.
+- Use the phone as a trackpad, tap things directly, or type.
+- Works on admin prompts and the Windows sign-in screen.
+- Game mode puts a controller, or mouse and keys, on the glass.
+- Open apps, switch windows, share the clipboard, lock, sleep or restart.
+
+**The rest**
+- Edit Claude Code's settings, CLAUDE.md, plugins and MCP servers.
+- Get a notification when a chat needs you or finishes. This needs [an https address](#https-and-notifications).
+- There is a cat.
+
+![Typing into the PC's calculator from the phone](docs/typing.png)
+
+<sub>The chats, files and names in these pictures are examples.</sub>
+
+## Install
+
+You need 64-bit Windows 10 (1809) or newer. Chats need [Claude Code](https://claude.com/claude-code), installed and signed in. The screen needs a graphics card that can encode H.264.
+
+1. Download `housecall-…-win-x64.zip` from the [latest release](https://github.com/Motzumoto/housecall/releases/latest) and extract all of it.
+2. Double-click `install.cmd` and say yes to the administrator prompt. The release isn't code-signed, so Windows may warn you first: choose **More info**, then **Run anyway**.
+3. Your browser opens `http://localhost:8470`. Choose a password there. It can only be set on the PC itself.
+4. On your phone, on the same network, open the address the installer printed, like `http://192.168.1.20:8470`. Add it to your Home Screen to use it like an app.
+
+**Update:** download the new zip and run `install.cmd` again. Your password and chats stay.
+
+**Remove:** run `uninstall.cmd`.
+
+## Away from home
+
+Use a VPN into your home network, such as the WireGuard server many routers have built in. Then open the same address as at home.
+
+Housecall only answers private home addresses (`10.x`, `172.16.x` to `172.31.x`, `192.168.x`). Tailscale and Hamachi hand out other addresses, so they are refused.
+
+## https and notifications
+
+Phones only allow notifications from an https address. If you have a domain at Cloudflare, Housecall can set one up:
+
+1. At Cloudflare, make an API token with **Zone > DNS > Edit** for that one domain.
+2. On the PC, open `http://localhost:8470`, then **Settings > Housecall > Secure address**. Enter a name like `home.example.com` and the token.
+3. On the phone, open `https://home.example.com`. On iPhone, add it to the Home Screen and open it from there. Then turn on notifications in **Settings > Housecall**.
+
+The name points at your PC's home address, so it still only opens at home or over the VPN. The certificate comes from Let's Encrypt and renews itself. Give the PC a fixed address in your router, or change the DNS record when it moves. If the name doesn't open, your router may block names that point to home addresses ("DNS rebinding protection"): allow yours there.
+
+## Safety
+
+- **The password is the whole lock.** Someone who gets in can run commands and answer admin prompts. Five wrong tries mean a five-minute wait.
+- **Never forward ports 443, 8470 or 8480 to 8499.** Without https the page is plain http, so it relies on your network or VPN being private. The screen link is always encrypted.
+- **On a laptop**, a café's Wi-Fi also uses private addresses, so people there could reach the sign-in page. Run `Stop-Service HousecallWeb` as administrator before you go, or keep Housecall on a PC that stays home.
+- The part that faces the network runs as its own Windows account with no special rights. Only that account can talk to the part that controls the screen, and only an administrator can change the program files.
+- Nothing is sent to the author. Claude Code talks to Anthropic as usual, notifications pass through your phone maker's or browser's push service encrypted for your phone, and https setup talks to Cloudflare and Let's Encrypt.
+
+## When something is wrong
+
+| | |
+|---|---|
+| Forgot the password | As administrator, delete `C:\ProgramData\Housecall\private\auth.json` and run `Restart-Service HousecallWeb`. Then open `http://localhost:8470` on the PC and choose a new one. |
+| The phone can't connect | Check it is on the same network or VPN. Guest Wi-Fi often keeps devices apart. |
+| "Chats and files start once someone signs in to Windows" | They run as you, so they wait until you are signed in. You can sign in from **Screen**. |
+| A terminal session can be read but not typed into | It runs as administrator. |
+| No picture | Check the graphics driver. Windows N editions also need Microsoft's Media Feature Pack. |
+| Game mode has no controller | Install the [ViGEmBus driver](https://github.com/nefarius/ViGEmBus/releases). |
+| Logs | `C:\ProgramData\Housecall\logs` and `%LOCALAPPDATA%\Housecall\chats.log` |
+
+The screen has been tested on an AMD RX 5700 XT. It uses Windows' own encoder interface, so NVIDIA and Intel should work, but nobody has checked yet. Please [say how it went](https://github.com/Motzumoto/housecall/issues).
+
+## How it is built
+
+| Part | Runs as | Does |
+|---|---|---|
+| `front.js`, `rtc.js`, `cert.js` | service `HousecallWeb`, its own account with no special rights | Password, page, https, video and sound to the phone |
+| `host/` (Rust) | service `HousecallScreen`, the system account | Captures and encodes the monitors, takes input |
+| `server.js` | scheduled task `Housecall chats`, as you | Chats, files, Claude Code settings |
+| `public/` | your phone | The page, in plain JavaScript with no build step |
+
+To build it yourself, with Node 24 and Rust:
+
+```powershell
+npm ci
+npm test
+cargo build --release --manifest-path host/Cargo.toml --config host/.cargo/config.toml
+.\install.cmd
+```
+
+`package.ps1` makes the release zip. GitHub Actions builds each release from its tag, after installing, using and removing it on a clean Windows.
+
+`HOUSECALL_PORT`, `HOUSECALL_BACK`, `HOUSECALL_DATA`, `HOUSECALL_FRONT_DATA`, `HOUSECALL_LINK`, `HOUSECALL_MEDIA` and `HOUSECALL_PIPE` let a test copy run next to the real one. Testing input sends real clicks.
+
+## License
+
+[MIT](LICENSE). The font is Instrument Sans ([OFL](public/fonts/OFL.txt)). `claude-settings-schema.json` comes from [SchemaStore](https://www.schemastore.org) (Apache 2.0). Housecall is not made by or affiliated with Anthropic.
