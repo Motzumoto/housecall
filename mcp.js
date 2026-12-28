@@ -1,6 +1,6 @@
 // MCP servers for the chats that don't use Claude Code (it brings its own). A server starts when a chat first needs it and closes after a while.
 import path from 'node:path';
-import os from 'node:os';
+import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
@@ -18,9 +18,9 @@ export function readServers(name, raw) {
     if (!/^[\w][\w .-]{0,39}$/.test(n)) throw refuse('Give it a short name with letters and numbers.');
     if (typeof s?.url === 'string') {
       let u; try { u = new URL(s.url); } catch { throw refuse('That address is not complete.'); }
-      if (!/^https?:$/.test(u.protocol)) throw refuse('Use an http or https address.');
+      if (!/^https?:$/.test(u.protocol) || u.username || u.password) throw refuse('Use an http or https address.');
       if (!texts(s.headers)) throw refuse('Headers must be text.');
-      if (s.headers && u.protocol === 'http:' && !['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname)) throw refuse('Use an https address, so what is in the headers is not sent in the open.');
+      if ((s.headers || u.search) && u.protocol === 'http:' && !['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname)) throw refuse('Use an https address, so keys in the headers or the address are not sent in the open.');
       return [n, { url: u.href, ...(s.headers && { headers: s.headers }) }];
     }
     if (typeof s?.command !== 'string' || !s.command.trim()) throw refuse('It needs a "command" or a "url".');
@@ -31,6 +31,13 @@ export function readServers(name, raw) {
 }
 /** What can be shown about a server. Settings can hold keys, so nothing more than this leaves the PC. */
 export const aboutServer = (s) => (s.url ? new URL(s.url).host : path.basename(s.command));
+
+/** Takes a server's own keys out of what it said, since that ends up on the page and in the chat. */
+export function hideKeys(said, s) {
+  const inArgs = (s.args || []).flatMap((a) => (/^--?[\w-]+=/.test(a) ? [a.slice(a.indexOf('=') + 1)] : /^[^\s\\/@.]{12,}$/.test(a) && !a.startsWith('-') ? [a] : []));
+  const keys = [...Object.values(s.env || {}), ...Object.values(s.headers || {}).flatMap((v) => [v, ...v.split(/\s+/)]), ...(s.url ? new URL(s.url).searchParams.values() : []), ...inArgs].filter((k) => k.length >= 4).sort((a, b) => b.length - a.length);
+  return keys.reduce((t, k) => t.replaceAll(k, '[hidden]').replaceAll(encodeURIComponent(k), '[hidden]'), said);
+}
 
 /** Names the model can call, each leading back to its server and tool. */
 export function nameTools(found) {
@@ -45,18 +52,20 @@ export function nameTools(found) {
   return out;
 }
 
-export function makeMcp(servers) { // servers() gives { name: settings }
+// folder: where servers start. It has to be one that chats can't write to, or a fake npx there would run in place of the real one.
+export function makeMcp(servers, folder) { // servers() gives { name: settings }
+  fs.mkdirSync(folder, { recursive: true });
   const open = new Map(), failed = new Map(); let idle = null;
 
-  function close(name) {
-    const c = open.get(name); open.delete(name); failed.delete(name); if (!c) return;
+  function close(name) { const c = open.get(name); open.delete(name); failed.delete(name); if (c) end(c); }
+  function end(c) {
     // npx and friends start the real server as a child, so end the whole tree
     if (c.wire.pid) spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe'), ['/PID', String(c.wire.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => {});
     c.client.close().catch(() => {});
   }
   function start(name, conf) {
     const client = new Client({ name: 'housecall', version: '1' }, { versionNegotiation: { mode: 'auto' } }); let said = '';
-    const wire = conf.url ? new StreamableHTTPClientTransport(new URL(conf.url), { requestInit: { headers: conf.headers || {} } }) : new StdioClientTransport({ command: conf.command, args: conf.args, env: conf.env, cwd: os.homedir(), stderr: 'pipe' });
+    const wire = conf.url ? new StreamableHTTPClientTransport(new URL(conf.url), { requestInit: { headers: conf.headers || {} } }) : new StdioClientTransport({ command: conf.command, args: conf.args, env: conf.env, cwd: folder, stderr: 'pipe' });
     wire.stderr?.on('data', (d) => { said = (said + d).slice(-300); });
     const c = { client, wire, tools: null };
     let timer; const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error('It took too long to start.')), START_MS); });
@@ -65,22 +74,25 @@ export function makeMcp(servers) { // servers() gives { name: settings }
       const tools = []; let cursor; do { const r = await client.listTools(cursor ? { cursor } : undefined); tools.push(...r.tools); cursor = r.nextCursor; } while (cursor && tools.length < 500);
       c.tools = tools;
     })()]).catch((e) => {
-      if (open.get(name) === c) close(name); else client.close().catch(() => {});
+      if (open.get(name) === c) open.delete(name); end(c);
       const why = /401|unauthorized/i.test(e.message) ? 'It wants a sign-in. Housecall can only send a key you put in "headers".' : e.code === 'ENOENT' || /is not recognized/.test(said) ? `${conf.command} isn't on this PC.` : said.trim() ? `It stopped: ${said.trim().split('\n').at(-1)}` : `${e.message}.`.replace('..', '.');
-      throw Object.assign(new Error(why.slice(0, 400)), { code: 409 });
+      throw Object.assign(new Error(hideKeys(why, conf).slice(0, 400)), { code: 409 });
     }).finally(() => clearTimeout(timer));
     client.onclose = () => { if (open.get(name) === c) open.delete(name); };
-    open.set(name, c);
     return c;
   }
-  const get = (name) => open.get(name) || start(name, servers()[name]);
+  const get = (name) => { if (!open.has(name)) open.set(name, start(name, servers()[name])); return open.get(name); };
   function used() { clearTimeout(idle); idle = setTimeout(() => { for (const n of [...open.keys()]) close(n); }, IDLE_MS); idle.unref(); }
 
   return {
     close,
     closeAll() { for (const n of [...open.keys()]) close(n); },
-    /** Tries settings before they are saved. */
-    async check(name, conf) { close(name); await start(name, conf).ready; used(); },
+    /** Tries settings off to the side, so chats keep the old server and its rules until the new one is saved. Gives back what puts them in use. */
+    async check(add) {
+      const all = add.map(([name, conf]) => [name, start(name, conf)]), bad = (await Promise.allSettled(all.map(([, c]) => c.ready))).find((r) => r.status === 'rejected');
+      if (bad) { for (const [, c] of all) end(c); throw bad.reason; }
+      return () => { for (const [name, c] of all) { close(name); open.set(name, c); } used(); };
+    },
     state: (name) => ({ tools: open.get(name)?.tools?.length ?? null, problem: failed.get(name)?.why || '' }),
     /** Every tool there is now. A server that doesn't start is left out, and tried again later. */
     async tools() {
@@ -95,7 +107,7 @@ export function makeMcp(servers) { // servers() gives { name: settings }
     async call(name, tool, args, signal) {
       used();
       const c = get(name); await c.ready;
-      const r = await c.client.callTool({ name: tool, arguments: args }, { signal, timeout: CALL_MS });
+      const r = await c.client.callTool({ name: tool, arguments: args }, { signal, timeout: CALL_MS }).catch((e) => { throw new Error(hideKeys(e.message, servers()[name] || {}).slice(0, 400)); });
       used();
       const out = (r.content || []).map((x) => x.text ?? x.resource?.text ?? `[${x.type}]`).join('\n') || (r.structuredContent ? JSON.stringify(r.structuredContent) : '');
       return { ok: !r.isError, out };

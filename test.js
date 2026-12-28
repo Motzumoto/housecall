@@ -125,11 +125,13 @@ const { afterFail, loginWait } = await import('./lib.js');
 
 // MCP servers for them
 {
-  const { readServers, nameTools, aboutServer } = await import('./mcp.js'), { askItem } = await import('./lib.js');
+  const { readServers, nameTools, aboutServer, hideKeys } = await import('./mcp.js'), { askItem } = await import('./lib.js');
   assert.deepEqual(readServers('x', '{"command":"npx","args":["-y","a"]}'), [['x', { command: 'npx', args: ['-y', 'a'] }]]);
   assert.deepEqual(readServers('', '{"mcpServers":{"a":{"command":"b"},"c":{"url":"https://d.e/mcp","headers":{"K":"v"}}}}').map((x) => x[0]), ['a', 'c']);
-  for (const [n, t] of [['x', '{'], ['x', '{}'], ['x', 'null'], ['', '{"command":"a"}'], ['a: b', '{"command":"a"}'], ['x', '{"command":"a","args":"b"}'], ['x', '{"command":"a","env":{"b":1}}'], ['x', '{"url":"file:///c:/"}'], ['x', '{"url":"http://a.b/","headers":{"K":"v"}}'], ['x', '{"mcpServers":{}}']]) assert.throws(() => readServers(n, t), t);
+  for (const [n, t] of [['x', '{'], ['x', '{}'], ['x', 'null'], ['', '{"command":"a"}'], ['a: b', '{"command":"a"}'], ['x', '{"command":"a","args":"b"}'], ['x', '{"command":"a","env":{"b":1}}'], ['x', '{"url":"file:///c:/"}'], ['x', '{"url":"http://a.b/","headers":{"K":"v"}}'], ['x', '{"url":"http://a.b/?key=v"}'], ['x', '{"url":"https://u:p@a.b/"}'], ['x', '{"mcpServers":{}}']]) assert.throws(() => readServers(n, t), t);
   assert.equal(aboutServer({ url: 'https://d.e/mcp?key=secret' }), 'd.e');
+  assert.equal(hideKeys('bad tok-12345 for abcdef / q1w2e3 / sk123 and @a/b', { args: ['-y', '@a/b', '--key=sk123'], env: { T: 'tok-12345' }, headers: { A: 'Bearer abcdef' } }), 'bad [hidden] for [hidden] / q1w2e3 / [hidden] and @a/b');
+  assert.equal(hideKeys('GET https://a.b/?k=s%2Fcret', { url: 'https://a.b/?k=s%2Fcret' }), 'GET https://a.b/?k=[hidden]');
   const names = nameTools([['my files', [{ name: 'read/it', inputSchema: { $schema: 'x', type: 'object' } }, { name: 'read it' }]], ['z', Array.from({ length: 200 }, (_, i) => ({ name: `t${i}` }))]]);
   assert.deepEqual([...names.keys()].slice(0, 2), ['mcp__my_files__read_it', 'mcp__my_files__read_it_2']); assert.equal(names.size, 100);
   assert.deepEqual(names.get('mcp__my_files__read_it').spec.function.parameters, { type: 'object', properties: {} });

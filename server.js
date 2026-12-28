@@ -80,7 +80,7 @@ let ai = null;
 try { ai = JSON.parse(fs.readFileSync(AI, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') console.error('could not read ai.json:', e.message); }
 let aiChosen = Boolean(ai) || chats.size > 0; // someone updating keeps what they had
 ai = { claude: true, local: '', api: null, model: 'default', servers: {}, allow: [], ...ai }; // allow: MCP tools that no longer ask
-const mcp = makeMcp(() => ai.servers);
+const mcp = makeMcp(() => ai.servers, path.join(DATA, 'mcp'));
 const confOf = (kind) => (kind === 'local' ? ai.local && { url: ai.local } : kind === 'api' ? ai.api : null);
 const usable = (model) => typeof model === 'string' && (CHOICES.model.includes(model) ? ai.claude : /^(local|api):.{1,200}$/.test(model) && Boolean(confOf(kindOf(model))));
 function saveAi(next) {
@@ -425,9 +425,10 @@ async function handle(req, res) {
   }
   if (url.pathname === '/api/ai/server' && post) {
     const b = await body(req), add = readServers(b.name, String(b.config || ''));
-    for (const [name, conf] of add) await mcp.check(name, conf); // so a mistake shows up now
+    const use = await mcp.check(add); // so a mistake shows up now
     // a server that is replaced has to earn its "always allow" again
     saveAi({ servers: { ...ai.servers, ...Object.fromEntries(add) }, allow: ai.allow.filter((r) => !add.some(([n]) => r.startsWith(`${n}: `))) });
+    use();
     return json(res, 200, await aiStatus());
   }
   if (url.pathname === '/api/ai/key' && post) {
