@@ -51,12 +51,18 @@ The house is the chat list. Each window is a chat: **lit** while Claude works, *
 
 ## Install
 
-You need 64-bit Windows 10 (1809) or newer. Claude Code chats need [Claude Code](https://claude.com/claude-code), installed and signed in. Other chats need a model server or an API key. The screen needs a graphics card that can encode H.264.
+You need 64-bit Windows 10 (1809) or newer. There is no Mac or Linux version. The screen needs a graphics card that can encode H.264.
+
+For chats, have one of these ready. You can also skip them and add one later:
+- [Claude Code](https://claude.com/claude-code), installed and signed in.
+- [Ollama](https://ollama.com/download), running, with a model that can use tools. For example, run `ollama pull qwen3:8b`. LM Studio works too, with its local server turned on.
+- An API key from OpenAI, OpenRouter or another service.
 
 1. Download `housecall-…-win-x64.zip` from the [latest release](https://github.com/Motzumoto/housecall/releases/latest) and extract all of it.
 2. Double-click `install.cmd` and say yes to the administrator prompt. The release isn't code-signed, so Windows may warn you first: choose **More info**, then **Run anyway**.
 3. Your browser opens `http://localhost:8470`. Choose a password there. It can only be set on the PC itself.
-4. On your phone, on the same network, open the address the installer printed, like `http://192.168.1.20:8470`. Add it to your Home Screen to use it like an app.
+4. Pick what answers your chats. For Ollama, choose **Models on this PC**, then **Connect**, then a model.
+5. On your phone, on the same network, open the address the installer printed, like `http://192.168.1.20:8470`. Add it to your Home Screen to use it like an app.
 
 **Update:** download the new zip and run `install.cmd` again. Your password and chats stay.
 
@@ -96,6 +102,8 @@ The name points at your PC's home address, so it still only opens at home or ove
 | The phone can't connect | Check it is on the same network or VPN. Guest Wi-Fi often keeps devices apart. |
 | "Chats and files start once someone signs in to Windows" | They run as you, so they wait until you are signed in. You can sign in from **Screen**. |
 | A terminal session can be read but not typed into | It runs as administrator. |
+| "Nothing answered" when connecting a model | Start Ollama, or the local server in LM Studio, on the PC and connect again. |
+| A model on your PC forgets the start of a chat | Ollama may give it little memory. Set the Windows variable `OLLAMA_CONTEXT_LENGTH` to `16384` or more, if your graphics card can handle it, then restart Ollama. |
 | No picture | Check the graphics driver. Windows N editions also need Microsoft's Media Feature Pack. |
 | Game mode has no controller | Install the [ViGEmBus driver](https://github.com/nefarius/ViGEmBus/releases). |
 | Logs | `C:\ProgramData\Housecall\logs` and `%LOCALAPPDATA%\Housecall\chats.log` |

@@ -103,6 +103,6 @@ $ip = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction Ignore | Sort-Obj
 "`nHousecall is running."
 "  1. On this PC, open http://localhost:8470 and choose a password."
 if ($ip) { "  2. On your phone, on the same network, open http://${ip}:8470" }
-if (-not (Test-Path "$env:USERPROFILE\.local\bin\claude.exe") -and -not (Get-Command claude.exe -ErrorAction Ignore)) { "  Claude Code wasn't found. Chats need it: https://claude.com/claude-code" }
+if (-not (Test-Path "$env:USERPROFILE\.local\bin\claude.exe") -and -not (Get-Command claude.exe -ErrorAction Ignore)) { "  Claude Code isn't on this PC. You can use other models instead, or get it at https://claude.com/claude-code" }
 if (-not $Quiet) { explorer.exe 'http://localhost:8470'; Read-Host "`nPress Enter to close" }
 exit 0
