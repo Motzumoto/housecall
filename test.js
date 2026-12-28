@@ -132,6 +132,8 @@ const { afterFail, loginWait } = await import('./lib.js');
   assert.equal(aboutServer({ url: 'https://d.e/mcp?key=secret' }), 'd.e');
   assert.equal(hideKeys('bad tok-12345 for abcdef / q1w2e3 / sk123 and @a/b', { args: ['-y', '@a/b', '--key=sk123'], env: { T: 'tok-12345' }, headers: { A: 'Bearer abcdef' } }), 'bad [hidden] for [hidden] / q1w2e3 / [hidden] and @a/b');
   assert.equal(hideKeys('GET https://a.b/?k=s%2Fcret', { url: 'https://a.b/?k=s%2Fcret' }), 'GET https://a.b/?k=[hidden]');
+  const conf = { args: ['-y', 'pkg', '--token', 'abc.def', '--root', 'C:\\work', 'postgres://me:hunter22@db/x'], env: { DEBUG: 'true', API_KEY: 'k-9999' } }, line = 'pkg abc.def C:\\work hunter22 true k-9999';
+  assert.equal(hideKeys(line, conf), 'pkg [hidden] [hidden] [hidden] [hidden] [hidden]'); assert.equal(hideKeys(line, conf, false), 'pkg [hidden] C:\\work [hidden] true [hidden]');
   const names = nameTools([['my files', [{ name: 'read/it', inputSchema: { $schema: 'x', type: 'object' } }, { name: 'read it' }]], ['z', Array.from({ length: 200 }, (_, i) => ({ name: `t${i}` }))]]);
   assert.deepEqual([...names.keys()].slice(0, 2), ['mcp__my_files__read_it', 'mcp__my_files__read_it_2']); assert.equal(names.size, 100);
   assert.deepEqual(names.get('mcp__my_files__read_it').spec.function.parameters, { type: 'object', properties: {} });

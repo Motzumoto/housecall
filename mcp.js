@@ -32,11 +32,21 @@ export function readServers(name, raw) {
 /** What can be shown about a server. Settings can hold keys, so nothing more than this leaves the PC. */
 export const aboutServer = (s) => (s.url ? new URL(s.url).host : path.basename(s.command));
 
-/** Takes a server's own keys out of what it said, since that ends up on the page and in the chat. */
-export function hideKeys(said, s) {
-  const inArgs = (s.args || []).flatMap((a) => (/^--?[\w-]+=/.test(a) ? [a.slice(a.indexOf('=') + 1)] : /^[^\s\\/@.]{12,}$/.test(a) && !a.startsWith('-') ? [a] : []));
-  const keys = [...Object.values(s.env || {}), ...Object.values(s.headers || {}).flatMap((v) => [v, ...v.split(/\s+/)]), ...(s.url ? new URL(s.url).searchParams.values() : []), ...inArgs].filter((k) => k.length >= 4).sort((a, b) => b.length - a.length);
-  return keys.reduce((t, k) => t.replaceAll(k, '[hidden]').replaceAll(encodeURIComponent(k), '[hidden]'), said);
+/** Takes a server's own keys out of what it said, since that ends up on the page and in the chat.
+ * Error messages lose every setting. Tool results only lose what is clearly a key, since the model needs paths and plain words. */
+export function hideKeys(said, s, all = true) {
+  const args = s.args || [], secret = /key|token|secret|pass|auth|credential/i, found = [];
+  const address = (t) => { try { const u = new URL(t); found.push(u.username, u.password, ...u.searchParams.values(), ...u.search.slice(1).split('&').map((x) => x.slice(x.indexOf('=') + 1)), ...u.pathname.split('/').filter((x) => x.length >= 20)); } catch { /* not an address */ } };
+  for (const v of Object.values(s.headers || {})) found.push(v, ...v.split(/\s+/));
+  for (const [k, v] of Object.entries(s.env || {})) { if (all || secret.test(k)) found.push(v); address(v); }
+  if (s.url) address(s.url);
+  args.forEach((a, i) => {
+    const flag = /^--?([\w-]+)(?:=(.*))?$/s.exec(a), before = /^--?([\w-]+)$/.exec(args[i - 1] || '');
+    if (flag) { if (flag[2] && (all || secret.test(flag[1]))) found.push(flag[2]); address(flag[2]); return; }
+    if ((before && (secret.test(before[1]) || (all && before[1] !== 'y' && before[1] !== 'yes'))) || /^[^\s\\/@.]{16,}$/.test(a)) found.push(a);
+    address(a);
+  });
+  return [...new Set(found)].filter((k) => k && k.length >= 4).sort((a, b) => b.length - a.length).reduce((t, k) => t.replaceAll(k, '[hidden]').replaceAll(encodeURIComponent(k), '[hidden]'), said);
 }
 
 /** Names the model can call, each leading back to its server and tool. */
@@ -66,8 +76,8 @@ export function makeMcp(servers, folder) { // servers() gives { name: settings }
   function start(name, conf) {
     const client = new Client({ name: 'housecall', version: '1' }, { versionNegotiation: { mode: 'auto' } }); let said = '';
     const wire = conf.url ? new StreamableHTTPClientTransport(new URL(conf.url), { requestInit: { headers: conf.headers || {} } }) : new StdioClientTransport({ command: conf.command, args: conf.args, env: conf.env, cwd: folder, stderr: 'pipe' });
-    wire.stderr?.on('data', (d) => { said = (said + d).slice(-300); });
-    const c = { client, wire, tools: null };
+    wire.stderr?.on('data', (d) => { said += d; if (said.length > 65536) said = said.slice(-32768).replace(/^\S*/, ''); }); // hidden first, shortened after
+    const c = { client, wire, conf, tools: null };
     let timer; const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error('It took too long to start.')), START_MS); });
     c.ready = Promise.race([late, (async () => {
       await client.connect(wire);
@@ -107,10 +117,10 @@ export function makeMcp(servers, folder) { // servers() gives { name: settings }
     async call(name, tool, args, signal) {
       used();
       const c = get(name); await c.ready;
-      const r = await c.client.callTool({ name: tool, arguments: args }, { signal, timeout: CALL_MS }).catch((e) => { throw new Error(hideKeys(e.message, servers()[name] || {}).slice(0, 400)); });
+      const r = await c.client.callTool({ name: tool, arguments: args }, { signal, timeout: CALL_MS }).catch((e) => { throw new Error(hideKeys(e.message, c.conf).slice(0, 400)); });
       used();
       const out = (r.content || []).map((x) => x.text ?? x.resource?.text ?? `[${x.type}]`).join('\n') || (r.structuredContent ? JSON.stringify(r.structuredContent) : '');
-      return { ok: !r.isError, out };
+      return { ok: !r.isError, out: hideKeys(out, c.conf, false) };
     },
   };
 }
