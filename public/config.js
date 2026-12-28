@@ -1,7 +1,9 @@
 // Every Claude Code setting, plus CLAUDE.md, plugins, MCP servers and the raw file.
 import { $, api, button, confirmBox, el, toast } from './core.js';
+import { ai, aiPart, loadAi } from './ai.js';
 
-let data = null, home = {}, push = null, tail = null, tab = 'settings', signOut = () => {};
+let data = null, home = {}, push = null, tail = null, tab = 'app', signOut = () => {}, changeAi = () => {};
+export const onChangeAi = (f) => { changeAi = f; };
 export const onSignOut = (f) => { signOut = f; };
 const words = (k) => { const t = k.replace(/([a-z\d])([A-Z])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase()); return t[0] + t.slice(1).replace(/\b([A-Z])(?=[a-z])/g, (c) => c.toLowerCase()); };
 
@@ -13,11 +15,13 @@ export function toggle(label, value, onchange) {
   b.setAttribute('role', 'switch'); b.setAttribute('aria-checked', Boolean(value)); b.setAttribute('aria-label', label);
   return b;
 }
-export function choices(label, options, value, onpick) {
+// columns lines the choices up in a grid. An option's third value explains it.
+export function choices(label, options, value, onpick, columns) {
   const box = el('div', 'chips'); box.setAttribute('role', 'radiogroup'); box.setAttribute('aria-label', label);
-  for (const [id, name] of options) {
+  if (columns) { box.classList.add('even'); box.style.gridTemplateColumns = `repeat(${columns}, minmax(0, 1fr))`; }
+  for (const [id, name, about] of options) {
     const b = button('chip', name, async () => { if (await onpick(id) === false) return; for (const x of box.children) x.setAttribute('aria-checked', x === b); });
-    b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', id === value); box.append(b);
+    b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', id === value); if (about) b.append(el('small', '', about)); box.append(b);
   }
   return box;
 }
@@ -43,17 +47,23 @@ function control(x) {
 function setting(x) {
   const c = control(x), row = el('div', `setting${x.set ? ' set' : ''}`);
   const head = el('div', 'setting-top', el('div', '', el('b', '', words(x.key)), el('code', '', x.key)), c.side);
-  row.append(head); if (x.about) row.append(el('p', '', x.about)); if (c.below) row.append(c.below);
+  row.append(head);
+  if (x.about) {
+    const p = el('p', '', x.about); row.append(p);
+    if (x.about.length > 160) { p.className = 'short'; const more = button('undo', 'Read more', () => { p.className = ''; more.remove(); }); more.setAttribute('aria-label', `Read more about ${words(x.key)}`); row.append(more); }
+  }
+  if (c.below) row.append(c.below);
   if (x.set) row.append(button('undo', 'Back to default', async () => { if (await confirmBox(`Remove ${x.key} from your settings? Claude Code goes back to its default.`, 'Remove it')) save({ key: x.key, value: null }, 'Back to default.'); }));
   return row;
 }
 
 const tabs = {
-  settings: ['Settings', () => {
+  app: ['Housecall', () => [...aiPart(() => changeAi()), ...notifications(), ...address(), ...tailscale(), el('h3', '', 'This device'), el('p', 'lead', 'Signing out only affects this device. To change the password, follow the steps in the README.'), el('div', 'actions', button('quiet', 'Sign out', () => signOut()))]],
+  settings: ['Claude Code', () => {
     const find = el('input', 'field'), list = el('div'); find.type = 'search'; find.placeholder = `Search ${data.settings.length} settings`; find.setAttribute('aria-label', 'Search settings'); find.id = 'find';
     const go = () => {
-      const q = find.value.trim().toLowerCase(), hits = data.settings.filter((x) => `${x.key} ${words(x.key)} ${x.about}`.toLowerCase().includes(q)), mine = hits.filter((x) => x.set), rest = hits.filter((x) => !x.set);
-      list.replaceChildren(...(mine.length ? [el('h3', '', 'Set by you'), ...mine.map(setting)] : []), ...(rest.length ? [el('h3', '', 'Using the default'), ...rest.map(setting)] : []), ...(hits.length ? [] : [el('p', 'none', 'No setting matches that.')]));
+      const q = find.value.trim().toLowerCase(), hits = data.settings.filter((x) => `${x.key} ${words(x.key)} ${x.about}`.toLowerCase().includes(q)), mine = hits.filter((x) => x.set), rest = hits.filter((x) => !x.set), all = q || tabs.all;
+      list.replaceChildren(...(mine.length ? [el('h3', '', 'Set by you'), ...mine.map(setting)] : []), ...(rest.length ? [el('h3', '', 'Using the default'), ...(all ? rest.map(setting) : [button('quiet', `Show all ${rest.length}`, () => { tabs.all = true; go(); })])] : []), ...(hits.length ? [] : [el('p', 'none', 'No setting matches that.')]));
     };
     find.oninput = go; find.value = tabs.query || ''; find.addEventListener('input', () => { tabs.query = find.value; }); go();
     return [find, list];
@@ -75,7 +85,6 @@ const tabs = {
     const f = el('textarea', 'field code-field tall'); f.value = data.raw; f.setAttribute('aria-label', 'settings.json'); f.spellcheck = false;
     return [el('p', 'lead', 'The whole file. It can hold keys and tokens, so mind who can see your screen. A copy is kept before every change.'), f, el('div', 'actions', button('main', 'Save file', () => save({ raw: f.value })))];
   }],
-  app: ['Housecall', () => [...notifications(), ...address(), ...tailscale(), el('h3', '', 'This device'), el('p', 'lead', 'Signing out only affects this device. To change the password, follow the steps in the README.'), el('div', 'actions', button('quiet', 'Sign out', () => signOut()))]],
 };
 const bytes = (k) => Uint8Array.from(atob(k.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
 function notifications() {
@@ -131,8 +140,9 @@ function tailscale() {
   return [top, about, row];
 }
 function draw(keep) {
+  if (!ai.claude) tab = 'app'; // the rest is about Claude Code
   const top = $('config-in').scrollTop;
-  $('tabs').replaceChildren(...Object.entries(tabs).filter(([, t]) => Array.isArray(t)).map(([id, [name]]) => { const b = button('tab', name, () => { tab = id; draw(); }); b.setAttribute('aria-current', id === tab ? 'page' : 'false'); return b; }));
+  $('tabs').replaceChildren(...Object.entries(tabs).filter(([id, t]) => Array.isArray(t) && (ai.claude || id === 'app')).map(([id, [name]]) => { const b = button('tab', name, () => { tab = id; draw(); }); b.setAttribute('aria-current', id === tab ? 'page' : 'false'); return b; }));
   $('config-body').replaceChildren(...tabs[tab][1]());
   $('config-in').scrollTop = keep ? top : 0;
   $('tabs').querySelector('[aria-current=page]').scrollIntoView({ inline: 'center', block: 'nearest' });
@@ -140,7 +150,7 @@ function draw(keep) {
 export async function showConfig() {
   $('config-body').replaceChildren(el('p', 'none', 'Reading your settings'));
   try {
-    data = await api('/api/settings');
+    data = await api('/api/settings'); await loadAi();
     [home, tail, push] = await Promise.all([api('/api/home').catch(() => ({})), api('/api/tailscale').catch(() => null), api('/api/push').then(async (p) => ({ ...p, mine: await (await navigator.serviceWorker?.getRegistration())?.pushManager?.getSubscription() })).catch(() => null)]);
     draw();
   } catch (e) { $('config-body').replaceChildren(el('p', 'error', e.message), button('quiet', 'Try again', showConfig)); }

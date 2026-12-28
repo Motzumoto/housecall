@@ -9,6 +9,7 @@ import { randomUUID, randomBytes, timingSafeEqual } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { Console } from 'node:console';
 import { toolItem, askItem, safeName, changes, lastWords, httpCode } from './lib.js';
+import { reply, listModels, cleanUrl, kindOf } from './ai.js';
 import { pushTo } from './push.js';
 import { listApps, openApp } from './apps.js';
 import { listAgents, follow, recent, tellAgent, agentKeys, agentScreen } from './agents.js';
@@ -19,21 +20,26 @@ const LINK = process.env.HOUSECALL_LINK || path.join(process.env.ProgramData, 'H
 const link = Buffer.from(fs.readFileSync(LINK, 'utf8').trim());
 const DATA = process.env.HOUSECALL_DATA || path.join(process.env.LOCALAPPDATA, 'Housecall');
 // looked up each time, so installing Claude Code later needs no restart
-function claude() {
+function findClaude() {
   const places = [path.join(os.homedir(), '.local', 'bin'), ...(process.env.PATH || '').split(';').filter(Boolean)].map((d) => path.join(d, 'claude.exe'));
-  const found = process.env.HOUSECALL_CLAUDE || places.find((f) => fs.existsSync(f));
+  return process.env.HOUSECALL_CLAUDE || places.find((f) => fs.existsSync(f));
+}
+function claude() {
+  const found = findClaude();
   if (!found) throw Object.assign(new Error("Claude Code isn't on this PC yet. Install it from claude.com/claude-code, run claude once to sign in, then try again."), { code: 409 });
   return found;
 }
 const CHATS = path.join(DATA, 'chats');
 const UPLOADS = path.join(DATA, 'uploads');
 const BACKUPS = path.join(DATA, 'backups');
+const AI = path.join(DATA, 'ai.json');
 const MAX_UPLOAD = 2 * 1024 ** 3;
 const CHOICES = { // what each chat can be set to
   model: ['default', 'fable', 'opus', 'sonnet', 'haiku'],
   effort: ['default', 'low', 'medium', 'high', 'xhigh', 'max'],
   mode: ['auto', 'default', 'acceptEdits', 'plan', 'bypassPermissions'],
 };
+const OWN_MODES = ['default', 'acceptEdits', 'bypassPermissions']; // the ones that work without Claude Code
 const IDLE_MS = 30 * 60_000;
 const NOTE = 'The user is reading this in Housecall, a small web chat, usually on a phone and away from this PC. ' +
   'Keep replies short and easy to read on a narrow screen. They can approve requests and answer AskUserQuestion here, but cannot see dialogs that open on the PC. ' +
@@ -68,6 +74,25 @@ for (const f of fs.readdirSync(CHATS)) {
   } catch (e) { console.error(`could not read chat ${f}: ${e.message}`); }
 }
 
+// What answers the chats: Claude Code, a model server on this PC, a service with a key, or nothing. Chosen the first time someone signs in.
+let ai = null;
+try { ai = JSON.parse(fs.readFileSync(AI, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') console.error('could not read ai.json:', e.message); }
+let aiChosen = Boolean(ai) || chats.size > 0; // someone updating keeps what they had
+ai = { claude: true, local: '', api: null, model: 'default', ...ai };
+const confOf = (kind) => (kind === 'local' ? ai.local && { url: ai.local } : kind === 'api' ? ai.api : null);
+const usable = (model) => typeof model === 'string' && (CHOICES.model.includes(model) ? ai.claude : /^(local|api):.{1,200}$/.test(model) && Boolean(confOf(kindOf(model))));
+function saveAi(next) {
+  ai = { ...ai, ...next };
+  if (!usable(ai.model)) ai.model = ai.claude ? 'default' : '';
+  if (!writeJson(AI, ai)) throw new Error('could not save ai.json');
+  aiChosen = true; agentsNow = ''; toAll();
+}
+async function aiStatus() {
+  const models = {}, problems = {};
+  await Promise.all(['local', 'api'].map(async (k) => { const conf = confOf(k); if (conf) try { models[k] = await listModels(conf, 5000); } catch (e) { problems[k] = e.message; } }));
+  return { set: aiChosen, claude: ai.claude, found: Boolean(findClaude()), local: ai.local, api: ai.api?.url || '', model: ai.model, models, problems }; // never the key itself
+}
+
 const fileOf = (id) => path.join(CHATS, id + '.json');
 function saveNow(c) {
   clearTimeout(saveTimers.get(c.id)); saveTimers.delete(c.id);
@@ -87,7 +112,7 @@ const toAll = () => { const msg = { k: 'list', chats: list(), agents: agentList(
 // terminal sessions: looked at only while someone has the page open or wants notifications
 const phones = pushTo(DATA, writeJson, 'https://github.com/Motzumoto/housecall'), seen = new Map();
 let agentsNow = '[]';
-const agentList = () => listAgents().map(({ pid, ...a }) => a);
+const agentList = () => (ai.claude ? listAgents() : []).map(({ pid, ...a }) => a);
 const following = new Map(); // agent id -> { items, stop }
 setInterval(() => {
   if (!viewers.size && !phones.any()) { seen.clear(); return; }
@@ -110,6 +135,7 @@ function push(c, item) {
   c.items.push(item);
   toChat(c.id, { k: 'item', i: c.items.length - 1, item });
   saveSoon(c);
+  return c.items.length - 1;
 }
 function setBusy(c, busy) {
   if (c.busy === busy) return;
@@ -142,8 +168,28 @@ function stopProc(id) {
   if (!s) return;
   live.delete(id); clearTimeout(s.idle); s.dead = true;
   const c = chats.get(id); if (c) dropAsks(c);
+  if (s.own) return s.stop.abort();
   // claude starts helper processes, so end the whole tree
   spawn('taskkill', ['/PID', String(s.proc.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => s.proc.kill());
+}
+
+// A chat without Claude Code runs right here, one reply at a time.
+function answerOwn(c, text) {
+  const s = { own: true, stop: new AbortController(), asks: new Map(), dead: false };
+  live.set(c.id, s);
+  (c.msgs ||= []).push({ role: 'user', content: text });
+  reply(c, confOf(kindOf(c.model)), s, {
+    push: (item) => push(c, item),
+    text: (i, d) => { c.items[i].t += d; toChat(c.id, { k: 'text', i, d }); saveSoon(c); },
+    done: (i, res) => { Object.assign(c.items[i], res); toChat(c.id, { k: 'item', i, item: c.items[i] }); saveSoon(c); },
+    ask: (item) => new Promise((yes, no) => {
+      s.asks.set(item.id, yes); s.stop.signal.addEventListener('abort', () => no(s.stop.signal.reason), { once: true });
+      push(c, item); toAll();
+    }),
+  }).catch((e) => { if (!s.dead) push(c, { r: 'note', t: s.stop.signal.aborted ? 'Stopped.' : e.message }); }).finally(() => {
+    if (s.dead) return;
+    live.delete(c.id); dropAsks(c); setBusy(c, false);
+  });
 }
 
 function open(c) {
@@ -234,7 +280,13 @@ function onEvent(c, s, e) {
 // Changed options apply from the next message: claude is reopened with them and picks the chat back up.
 function setOptions(c, b) {
   let changed = false;
-  for (const k of Object.keys(CHOICES)) if (CHOICES[k].includes(b[k]) && b[k] !== c[k]) { c[k] = b[k]; changed = true; }
+  if (b.model && b.model !== c.model) {
+    if (!usable(b.model)) throw Object.assign(new Error('That model is not set up. Look under AI in Settings.'), { code: 409 });
+    if (c.items.length && kindOf(b.model) !== kindOf(c.model)) throw Object.assign(new Error('Start a new chat to switch to that one. This conversation stays where it is.'), { code: 409 });
+    c.model = b.model; changed = true;
+  }
+  if (kindOf(c.model) !== 'claude' && !OWN_MODES.includes(b.mode || c.mode)) b = { ...b, mode: 'default' };
+  for (const k of ['effort', 'mode']) if (CHOICES[k].includes(b[k]) && b[k] !== c[k]) { c[k] = b[k]; changed = true; }
   if (changed) stopProc(c.id);
   return changed;
 }
@@ -245,7 +297,12 @@ const isFolder = (p) => { try { return typeof p === 'string' && path.isAbsolute(
 
 function answer(c, { id, allow, always, answers, note }) {
   const s = live.get(c.id), r = s?.asks.get(id), i = c.items.findLastIndex((x) => x.id === id && x.r === 'ask');
-  if (!r || i < 0) throw Object.assign(new Error('Claude is no longer waiting for that.'), { code: 409 });
+  if (!r || i < 0) throw Object.assign(new Error('Nothing is waiting for that any more.'), { code: 409 });
+  if (s.own) {
+    s.asks.delete(id); c.items[i].state = allow ? 'yes' : 'no';
+    toChat(c.id, { k: 'item', i, item: c.items[i] }); saveSoon(c); toAll();
+    return r({ allow: allow === true, note: typeof note === 'string' ? note.trim() : '' });
+  }
   let input = r.input;
   if (allow && r.tool_name === 'AskUserQuestion') input = { ...r.input, answers: Object.fromEntries((r.input.questions || []).map((q) => [q.question, String(answers?.[q.question] ?? '')])) };
   const response = allow ? { behavior: 'allow', updatedInput: input, ...(always && r.permission_suggestions && { updatedPermissions: r.permission_suggestions }) }
@@ -325,17 +382,20 @@ async function handle(req, res) {
     const b = await body(req), { chat } = b, text = typeof b.text === 'string' ? b.text : '';
     const files = attached(b.files);
     if (!text.trim() && !files.length) return json(res, 400, { error: 'Write a message first.' });
-    claude(); // says so now, before a chat is made
     let c = chats.get(chat);
     if (chat && !c) return json(res, 404, { error: 'That chat was deleted.' });
-    if (c?.busy) return json(res, 409, { error: 'Claude is still working on the last message.' });
+    if (c?.busy) return json(res, 409, { error: 'Still working on the last message.' });
+    const model = b.model || c?.model || ai.model;
+    if (!usable(model)) return json(res, 409, { error: c ? 'What this chat used is turned off. Turn it on under AI in Settings, or start a new chat.' : 'Choose what answers your chats first, under AI in Settings.' });
+    if (kindOf(model) === 'claude') claude(); // says so now, before a chat is made
     if (!c) {
-      c = { id: randomUUID(), session: randomUUID(), started: false, model: 'default', effort: 'default', mode: 'auto', cwd: isFolder(b.cwd) ? path.resolve(b.cwd) : os.homedir(), title: (text.trim().split('\n')[0] || files[0].name).slice(0, 70), items: [], busy: false, updated: Date.now() };
+      c = { id: randomUUID(), session: randomUUID(), started: false, model, effort: 'default', mode: 'auto', cwd: isFolder(b.cwd) ? path.resolve(b.cwd) : os.homedir(), title: (text.trim().split('\n')[0] || files[0].name).slice(0, 70), items: [], busy: false, updated: Date.now() };
       chats.set(c.id, c);
     }
     setOptions(c, b);
     push(c, { r: 'u', t: text, ...(files.length && { files }) });
     setBusy(c, true);
+    if (kindOf(c.model) !== 'claude') { answerOwn(c, text + withFiles(files)); return json(res, 200, { id: c.id }); }
     const s = open(c);
     clearTimeout(s.idle);
     s.proc.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: text + withFiles(files) }] } }) + '\n');
@@ -346,6 +406,24 @@ async function handle(req, res) {
   if (url.pathname === '/api/file' && get) return sendFile(req, res, q.get('path') || '', q.has('view'));
   if (url.pathname === '/api/folder' && get) return json(res, 200, listFolder(q.get('path')));
   if (url.pathname === '/api/commands' && get) return json(res, 200, { commands, home: os.homedir() });
+  if (url.pathname === '/api/ai' && get) return json(res, 200, await aiStatus());
+  if (url.pathname === '/api/ai' && post) {
+    const b = await body(req), next = {};
+    if (typeof b.claude === 'boolean') next.claude = b.claude;
+    if (typeof b.local === 'string') { next.local = b.local.trim() && cleanUrl(b.local); if (next.local) await listModels({ url: next.local }); }
+    if (b.api === false) next.api = null;
+    if (typeof b.model === 'string') next.model = b.model;
+    saveAi(next);
+    return json(res, 200, await aiStatus());
+  }
+  if (url.pathname === '/api/ai/key' && post) {
+    const b = await body(req), key = String(b.key || '').trim();
+    if (!key || /[^\x21-\x7e]/.test(key)) return json(res, 400, { error: 'Paste the whole key.' });
+    const api = { url: cleanUrl(b.url, true), key };
+    await listModels(api); // so a wrong key shows up now
+    saveAi({ api });
+    return json(res, 200, await aiStatus());
+  }
   if (url.pathname === '/api/settings' && get) return json(res, 200, getSettings());
   if (url.pathname === '/api/settings' && post) {
     const b = await body(req);
@@ -383,7 +461,8 @@ async function handle(req, res) {
   }
   if (c && m[2] === '/stop' && post) {
     const s = live.get(c.id);
-    if (s && c.busy) {
+    if (s?.own) s.stop.abort();
+    else if (s && c.busy) {
       s.stopping = true;
       s.proc.stdin.write(JSON.stringify({ type: 'control_request', request_id: randomUUID(), request: { subtype: 'interrupt' } }) + '\n');
       setTimeout(() => { if (s.stopping && !s.dead) { stopProc(c.id); push(c, { r: 'note', t: 'Stopped.' }); setBusy(c, false); } }, 8000);

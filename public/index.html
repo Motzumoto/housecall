@@ -31,6 +31,8 @@
   </div>
 </main>
 
+<main id="start" hidden><div id="start-in"></div></main>
+
 <div id="app" hidden>
   <aside id="side" aria-label="Chats">
     <div id="house"></div>
@@ -48,12 +50,12 @@
     <header>
       <button class="icon menu" type="button" aria-label="Show chats" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg></button>
       <h1 id="title">New chat</h1>
-      <button id="options" type="button" aria-haspopup="dialog"><span id="options-name">Default</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button>
+      <button id="options" type="button" aria-haspopup="dialog"><span id="options-name">Options</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button>
     </header>
     <p id="offline" role="status" hidden>Can't reach the PC. Trying again.</p>
     <div id="scroll"><div id="log" aria-live="off"></div></div>
-    <button id="down" type="button" hidden>Jump to the latest</button>
     <form id="compose">
+      <button id="down" type="button" aria-label="Jump to the latest" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14m-6-6 6 6 6-6"/></svg></button>
       <p id="send-error" class="error" role="alert"></p>
       <div id="hints" hidden></div>
       <div id="tray" hidden></div>

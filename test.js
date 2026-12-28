@@ -25,6 +25,8 @@ assert.equal(md('- a\n  - b\n- c'), '<ul><li>a<ul><li>b</li></ul></li><li>c</li>
 assert(md('1. a\n\n2. b').startsWith('<ol><li>a</li><li>b'));
 assert(md('|a|b|\n|-|-|\n|1|2|').includes('<td>2</td>'));
 assert(md('```js\na<b').includes('a&#60;b')); // still streaming, fence not closed
+assert(md('https://example.com/a').includes('>example.com/a</a>'));
+{ const u = `https://example.com/${'long/'.repeat(20)}end`, h = md(u); assert(h.includes(`href="${u}"`) && h.includes('…') && !h.includes(`>${u}`)); } // shortened to read, whole to follow
 assert(md('snake_case_name 2*3*4').includes('snake_case_name 2*3*4'));
 
 const { readEntry } = await import('./lib.js');
@@ -78,4 +80,46 @@ assert.deepEqual([httpCode({ code: 413 }), httpCode({ code: 23 }), httpCode({ co
     assert.equal(keepCertificate(dir, () => {}, issue).name, 'home.example.com'); // still there after a restart
   } finally { globalThis.fetch = real; fs.rmSync(dir, { recursive: true, force: true }); }
 }
+const { afterFail, loginWait } = await import('./lib.js');
+{
+  const T = 1_000_000;
+  let f;
+  for (let i = 0; i < 4; i++) { f = afterFail(f, T); assert.equal(loginWait(f, T), 0); } // first four are free
+  f = afterFail(f, T);
+  assert.equal(loginWait(f, T), 5 * 60_000); // fifth locks for 5 min
+  assert.equal(loginWait(f, T + 5 * 60_000), 0); // and clears when the time is up
+  for (let i = 0; i < 5; i++) f = afterFail(f, T); // next lockout waits twice as long
+  assert.equal(loginWait(f, T), 10 * 60_000);
+  for (let r = 0; r < 20; r++) for (let i = 0; i < 5; i++) f = afterFail(f, T);
+  assert.equal(loginWait(f, T), 60 * 60_000); // capped at an hour
+}
+// chats without Claude Code
+{
+  const { cleanUrl, ordinary, mustAsk, history, addCall, kindOf } = await import('./ai.js');
+  assert.deepEqual(['opus', 'local:a:b', 'api:x', undefined].map(kindOf), ['claude', 'local', 'api', 'claude']);
+  assert.equal(cleanUrl(' http://127.0.0.1:11434/v1/ '), 'http://127.0.0.1:11434/v1');
+  assert.equal(cleanUrl('http://localhost:1/v1', true), 'http://localhost:1/v1');
+  for (const u of ['nope', 'file:///c:/x', 'http://a:b@c.d/']) assert.throws(() => cleanUrl(u), u);
+  for (const u of ['http://192.168.1.4/v1', 'http://127.0.0.1.evil.com/v1']) assert.throws(() => cleanUrl(u, true), u); // a key never goes out in the open
+  const here = import.meta.dirname;
+  for (const f of ['test.js', 'new\\deep\\file.txt', '..foo']) assert.equal(ordinary(here, `${here}\\${f}`), f !== '..foo', f); // dot names can hold secrets
+  for (const f of ['C:\\Windows\\win.ini', '\\\\server\\share\\x', `${here}2\\x`, `${here}\\.git\\config`, `${here}\\AppData\\x`]) assert(!ordinary(here, f), f);
+  { // a junction out of the folder is followed, also when it leads nowhere yet
+    const fs = await import('node:fs'), os = await import('node:os'), dir = fs.mkdtempSync(`${os.tmpdir()}\\hc-test-`);
+    fs.symlinkSync('C:\\Windows', `${dir}\\out`, 'junction'); fs.symlinkSync('C:\\hc-not-there', `${dir}\\gone`, 'junction');
+    // the temp folder itself is under AppData, which only counts below the chat's folder
+    assert(ordinary(dir, `${dir}\\new.txt`) && !ordinary(dir, `${dir}\\out\\x.txt`) && !ordinary(dir, `${dir}\\gone\\x.txt`));
+    fs.unlinkSync(`${dir}\\out`); fs.unlinkSync(`${dir}\\gone`); fs.rmdirSync(dir);
+  }
+  const f = `${here}\\test.js`, out = 'C:\\Windows\\win.ini';
+  assert(!mustAsk('default', 'Read', here, f) && mustAsk('default', 'Read', here, out) && mustAsk('default', 'Write', here, f) && mustAsk('default', 'Run', here, ''));
+  assert(!mustAsk('acceptEdits', 'Edit', here, f) && mustAsk('acceptEdits', 'Edit', here, out) && mustAsk('acceptEdits', 'Run', here, ''));
+  assert(mustAsk('auto', 'Run', here, '') && !mustAsk('bypassPermissions', 'Run', here, ''));
+  const call = { role: 'assistant', content: '', tool_calls: [{ id: 'a' }, { id: 'b' }] }, u = { role: 'user', content: 'x' };
+  assert.deepEqual(history([u, call, { role: 'tool', tool_call_id: 'a', content: '1' }, u]).map((m) => m.tool_call_id || m.role), ['user', 'assistant', 'a', 'b', 'user']);
+  const long = history([{ role: 'user', content: 'y'.repeat(300_000) }, call, u]); assert.deepEqual(long, [u]); // the oldest turn goes, whole
+  const calls = []; addCall(calls, { index: 0, id: 'a', function: { name: 'Read', arguments: '{"f' } }); addCall(calls, { index: 0, function: { arguments: '":1}' } }); addCall(calls, { index: 0, id: 'b', function: { name: 'List', arguments: {} } });
+  assert.deepEqual(calls.map((c) => [c.name, c.args]), [['Read', '{"f":1}'], ['List', '{}']]);
+}
+
 console.log('ok');

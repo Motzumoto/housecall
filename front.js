@@ -8,7 +8,7 @@ import os from 'node:os';
 import dgram from 'node:dgram';
 import { randomBytes, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { isHomeAddress, isLoopback, isTailscale, hostAllowed, httpCode } from './lib.js';
+import { isHomeAddress, isLoopback, isTailscale, hostAllowed, httpCode, loginWait, afterFail } from './lib.js';
 import { openScreen, closeScreen } from './rtc.js';
 import { keepCertificate } from './cert.js';
 
@@ -109,12 +109,12 @@ async function handle(req, res) {
     return json(res, 200, {});
   }
   if (url.pathname === '/api/login' && post) {
-    const f = fails.get(from) || { n: 0, until: 0 };
-    if (f.until > Date.now()) return json(res, 429, { error: `Too many tries. Wait ${Math.ceil((f.until - Date.now()) / 60_000)} min.` });
+    const now = Date.now(), wait = loginWait(fails.get(from), now);
+    if (wait > 0) return json(res, 429, { error: `Too many tries. Wait ${Math.ceil(wait / 60_000)} min.` });
     const { password } = await body(req);
     if (!auth || typeof password !== 'string' || !timingSafeEqual(hash(password, auth.salt), Buffer.from(auth.hash, 'hex'))) {
-      f.n++; if (f.n >= 5) { f.n = 0; f.until = Date.now() + 5 * 60_000; }
-      fails.set(from, f);
+      fails.set(from, afterFail(fails.get(from), now));
+      if (fails.size > 1000) for (const [k, v] of fails) if (loginWait(v, now) === 0 && v.n === 0) fails.delete(k); // keep the map from growing without bound
       return json(res, 401, { error: 'That password is not right.' });
     }
     fails.delete(from);
@@ -144,6 +144,7 @@ async function handle(req, res) {
   }
   if (url.pathname === '/api/screen/open' && post) return json(res, 200, await openScreen(reachable));
   if (url.pathname === '/api/screen/answer' && post) { const { id, sdp } = await body(req); return json(res, 200, { ok: closeScreen.answer(id, String(sdp)) }); }
+  if (url.pathname === '/api/ai/key' && post && !(safe || isLoopback(from) || isTailscale(from))) return json(res, 403, { error: `Add the key on the PC itself, at http://localhost:${PORT}, or over https, so it isn't sent in the open.` });
   if (url.pathname.startsWith('/api/')) return passOn(req, res);
   return json(res, 404, { error: 'Not found.' });
 }

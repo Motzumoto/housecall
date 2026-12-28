@@ -1,13 +1,16 @@
 // Markdown to safe HTML. Everything is escaped first, so a reply can never add its own tags.
 const esc = (s) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
+// a bare address is mostly noise on a phone, so its middle goes. The link still holds all of it.
+const brief = (u) => { const t = u.replace(/^https?:\/\/(www\.)?/, ''); return t.length > 44 ? `${t.slice(0, 28)}…${t.slice(-13)}` : t; };
+
 function inline(raw) {
   const keep = [];
   const hold = (html) => `\u0000${keep.push(html) - 1}\u0000`;
   let s = raw.replace(/\u0000/g, '')
     .replace(/(`+)(.+?)\1(?!`)/g, (_, t, code) => hold(/^[A-Za-z]:[\\/][^*?"<>|]*\.\w{1,10}$/.test(code.trim()) ? `<code class="path-link" role="button" tabindex="0">${esc(code.trim())}</code>` : `<code>${esc(code.trim())}</code>`))
     .replace(/!?\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, t, u) => hold(`<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(t)}</a>`))
-    .replace(/https?:\/\/[^\s<>()\u0000]+[^\s<>()\u0000.,;:!?'"*]/g, (u) => hold(`<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(u)}</a>`));
+    .replace(/https?:\/\/[^\s<>()\u0000]+[^\s<>()\u0000.,;:!?'"*]/g, (u) => hold(`<a href="${esc(u)}" target="_blank" rel="noopener noreferrer" title="${esc(u)}">${esc(brief(u))}</a>`));
   s = esc(s)
     .replace(/\*\*(?=\S)(.+?)\*\*/g, '<strong>$1</strong>')
     .replace(/(^|[^\w*])\*(?=[^\s*])(.+?)\*(?![\w*])/g, '$1<em>$2</em>')

@@ -2,14 +2,14 @@ import { md } from './md.js';
 import { $, api, button, confirmBox, el, fileUrl, icon, isPicture, s, sheet, size, still, swipe, toast, touch, whenSignedOut } from './core.js';
 import { browse, openFile } from './files.js';
 import { showScreen, hideScreen } from './screen.js';
-import { choices, onSignOut, showConfig } from './config.js';
+import { choices, onChangeAi, onSignOut, showConfig } from './config.js';
 import { makeCat } from './cat.js';
+import { ai, anyAi, kindOf, loadAi, modelList, modelName, setUpAi } from './ai.js';
 
-const MODELS = [['default', 'Default'], ['fable', 'Fable'], ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']];
 const EFFORTS = [['default', 'Default'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'Extra high'], ['max', 'Max']];
-const MODES = [['auto', 'Auto'], ['default', 'Ask me first'], ['acceptEdits', 'Edit files freely'], ['plan', 'Plan only'], ['bypassPermissions', 'Never ask']];
-const MODE_HELP = { auto: 'Claude gets on with it. An automatic check stops risky steps.', default: 'You approve each step that needs permission, right here in the chat.', acceptEdits: 'File changes go through. Other steps still ask you.', plan: 'Claude looks around and writes a plan. Nothing changes until you approve it.', bypassPermissions: 'Nothing is checked or asked. Claude can delete or run anything on the PC.' };
-const fresh = () => ({ model: 'default', effort: 'default', mode: 'auto', cwd: '' });
+const MODES = [['auto', 'Auto', 'Claude gets on with it. An automatic check stops risky steps.'], ['default', 'Ask me first', 'You approve each step that needs permission, right here in the chat.'], ['acceptEdits', 'Edit files freely', 'File changes go through. Other steps still ask you.'], ['plan', 'Plan only', 'Claude looks around and writes a plan. Nothing changes until you approve it.'], ['bypassPermissions', 'Never ask', 'Nothing is checked or asked. Claude can delete or run anything on the PC.']];
+const OWN_MODES = [['default', 'Ask me first', 'It reads files in its folder. You approve every change, every command and anything outside that folder.'], ['acceptEdits', 'Edit files freely', 'Changes inside its folder go through. Commands still ask you.'], ['bypassPermissions', 'Never ask', 'Nothing is checked or asked. The model can delete or run anything on the PC.']];
+const fresh = () => ({ model: ai.model, effort: 'default', mode: 'auto', cwd: '' });
 let chats = [], agents = [], chat = null, opts = fresh(), source = null, stick = true, nodes = [], place = 'room', commands = [], home = '';
 
 // ---------- the house: one window per recent chat, lit while Claude works, blue when it needs you ----------
@@ -47,22 +47,23 @@ const ago = (t) => {
   const m = Math.round((Date.now() - t) / 60_000);
   return m < 1 ? 'Just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 };
+const stateOf = (c) => (c.asking ? 'Needs your answer' : c.busy ? 'Working now' : c.status === 'shell' ? 'Waiting on background work' : c.agent ? `Idle, ${ago(c.updated).toLowerCase()}` : ago(c.updated));
+const askingFirst = (list) => [...list].sort((a, b) => Boolean(b.asking) - Boolean(a.asking));
+function chatRow(c, here) {
+  const row = el('div', `row${c.asking ? ' ask' : c.busy ? ' on' : ''}${c.id === here ? ' here' : ''}`), open = button('open', '', () => go(c.id));
+  if (c.id === here) open.setAttribute('aria-current', 'true');
+  open.append(el('i', 'lamp'), el('span', '', el('b', '', c.title), el('small', '', stateOf(c))));
+  row.append(open); return row;
+}
 let listHeld = false; // a list update must not pull a row out from under a finger
 function drawList() {
+  const here = place === 'room' && chat?.id, calls = [...agents, ...chats].filter((c) => c.asking && c.id !== here).length;
+  for (const b of document.querySelectorAll('.menu.icon')) { b.classList.toggle('calls', calls > 0); b.setAttribute('aria-label', calls ? `Show chats, ${calls} need${calls > 1 ? '' : 's'} your answer` : 'Show chats'); }
   if (listHeld) return;
-  const top = $('list').scrollTop, here = place === 'room' && chat?.id;
-  const running = agents.map((a) => {
-    const row = el('div', `row${a.asking ? ' ask' : a.busy ? ' on' : ''}${a.id === here ? ' here' : ''}`), open = button('open', '', () => go(a.id));
-    if (a.id === here) open.setAttribute('aria-current', 'true');
-    open.append(el('i', 'lamp'), el('span', '', el('b', '', a.title), el('small', '', a.asking ? 'Needs your answer' : a.busy ? 'Working now' : a.status === 'shell' ? 'Waiting on background work' : `Idle, ${ago(a.updated).toLowerCase()}`)));
-    row.append(open); return row;
-  });
-  $('list').replaceChildren(...(running.length ? [el('h2', 'group', 'Running on the PC'), ...running, el('h2', 'group', 'Your chats')] : []), ...(chats.length ? chats.map((c) => {
-    const row = el('div', `row${c.asking ? ' ask' : c.busy ? ' on' : ''}${c.id === here ? ' here' : ''}`);
-    const open = button('open', '', () => go(c.id));
-    if (c.id === here) open.setAttribute('aria-current', 'true');
-    open.append(el('i', 'lamp'), el('span', '', el('b', '', c.title), el('small', '', c.asking ? 'Needs your answer' : c.busy ? 'Working now' : ago(c.updated))));
-    row.append(open, button('icon', `Delete ${c.title}`, () => askDelete(c), 'bin'));
+  const top = $('list').scrollTop;
+  $('list').replaceChildren(...(agents.length ? [el('h2', 'group', 'Running on the PC'), ...askingFirst(agents).map((a) => chatRow(a, here)), el('h2', 'group', 'Your chats')] : []), ...(chats.length ? askingFirst(chats).map((c) => {
+    const row = chatRow(c, here); row.classList.add('mine');
+    row.append(button('icon', `Delete ${c.title}`, () => askDelete(c), 'bin')); // a mouse gets this, a finger swipes
     swipe(row, { start: (d) => { listHeld = d < 0; return d < 0; }, move: (d) => { row.style.transform = `translateX(${Math.max(-120, Math.min(0, d))}px)`; }, end: (d) => { listHeld = false; row.style.transform = ''; if (d < -80) askDelete(c); } });
     return row;
   }) : [el('p', 'none', 'No chats yet. Each one gets its own window.')]));
@@ -71,8 +72,8 @@ function drawList() {
 }
 async function askDelete(c) {
   const files = c.id === chat?.id && chat.items.some((x) => x.files);
-  if (!await confirmBox(`Delete "${c.title}"${files ? ' and the files you attached to it' : ''}?${c.busy ? ' Claude is still working in it and will be stopped.' : ''} This can't be undone.`, 'Delete chat')) return;
-  try { await api(`/api/chats/${c.id}`, 'DELETE'); if (chat?.id === c.id) go(null, true); } catch (e) { toast(e.message, true); }
+  if (!await confirmBox(`Delete "${c.title}"${files ? ' and the files you attached to it' : ''}?${c.busy ? ' It is still working and will be stopped.' : ''} This can't be undone.`, 'Delete chat')) return false;
+  try { await api(`/api/chats/${c.id}`, 'DELETE'); if (chat?.id === c.id) go(null, true); return true; } catch (e) { toast(e.message, true); }
 }
 function drawUsage(u) {
   const names = { five_hour: '5 hours', seven_day: 'this week' }, bits = Object.entries(u || {}).filter(([k, v]) => names[k] && Number.isFinite(v.used)).map(([k, v]) => `${Math.round(v.used * 100)}% ${names[k]}`);
@@ -81,7 +82,7 @@ function drawUsage(u) {
 
 // ---------- conversation ----------
 function fillStep(d, it) {
-  const state = it.ok === null ? (chat.asking && chat.agent ? 'wait-you' : chat.busy ? 'run' : 'cut') : it.ok ? 'done' : 'bad';
+  const state = it.ok === null ? (chat.asking ? 'wait-you' : chat.busy ? 'run' : 'cut') : it.ok ? 'done' : 'bad';
   d.className = state;
   const sum = el('summary', '', el('span', '', it.label)), word = { run: 'Working', 'wait-you': 'Needs you', cut: 'Not finished', bad: "Didn't work", done: '' }[state];
   if (word) sum.append(el('em', '', word));
@@ -126,11 +127,28 @@ function request(it) {
   card.append(why, acts);
   return card;
 }
+// A finished run of steps folds into one line, and a run in progress shows its last three.
+// Never while someone is reading further up, since that would move the page under them.
+function foldSteps(box) {
+  if (!box || !stick) return;
+  const loose = () => [...box.children].filter((n) => !n.classList.contains('fold')), after = box.nextElementSibling;
+  const over = !chat.busy || Boolean(after && !after.matches('.wait, .ask-agent')), total = box.querySelectorAll('details:not(.fold)').length;
+  let fold = box.querySelector('.fold');
+  for (const n of loose().slice(0, over && total > 2 ? undefined : -3)) {
+    if (n.open || n.matches('.run, .wait-you')) break;
+    if (!fold) { fold = el('details', 'fold', el('summary')); box.prepend(fold); }
+    fold.append(n);
+  }
+  if (!fold) return;
+  const count = fold.childElementCount - 1, bad = fold.querySelectorAll('.bad').length;
+  fold.firstChild.replaceChildren(el('span', '', `${count}${loose().length ? ' earlier' : ''} step${count > 1 ? 's' : ''}`), ...(bad ? [el('em', '', `${bad} didn't work`)] : []));
+}
+const foldAll = () => $('log').querySelectorAll('.steps').forEach(foldSteps);
 function draw(i) {
   const it = chat.items[i];
   if (nodes[i]) {
     if (it.r === 'a') nodes[i].innerHTML = md(it.t); // md() escapes everything it is given
-    if (it.r === 't') fillStep(nodes[i], it);
+    if (it.r === 't') { fillStep(nodes[i], it); foldSteps(nodes[i].closest('.steps')); }
     if (it.r === 'ask') { const n = request(it); nodes[i].replaceWith(n); nodes[i] = n; }
     return;
   }
@@ -154,13 +172,6 @@ function draw(i) {
     n = el('details'); fillStep(n, it);
     let box = $('log').lastElementChild;
     if (!box?.classList.contains('steps')) { box = el('div', 'steps'); $('log').append(box); }
-    // a long run of steps folds the older ones away
-    if (box.childElementCount >= 5) {
-      let fold = box.querySelector('.fold');
-      if (!fold) { fold = el('details', 'fold', el('summary')); box.prepend(fold); }
-      fold.append(fold.nextElementSibling);
-      fold.firstChild.replaceChildren(el('span', '', `${fold.childElementCount - 1} earlier steps`));
-    }
     box.append(n); nodes[i] = n;
     return;
   }
@@ -169,10 +180,12 @@ function draw(i) {
 function drawAll() {
   nodes = []; $('log').replaceChildren(); paintHello = null;
   if (!chat?.items.length) {
-    const pic = el('div', 'pic');
-    $('log').append(el('div', 'hello', pic, el('h2', '', "You're home, sort of."), el('p', '', 'Claude is on your PC with your files, projects and tools. Anything you start keeps going if you close this.')));
-    paintHello = house(pic); paintHello();
-  } else chat.items.forEach((_, i) => draw(i));
+    const pic = el('div', 'pic'), recent = el('nav', 'recent'); recent.setAttribute('aria-label', 'Recent chats');
+    $('log').append(el('div', 'hello', pic, el('h2', '', "You're home, sort of."), el('p', '', `${kindOf(opts.model) === 'claude' ? 'Claude is on your PC with your files, projects and tools' : `${modelName(opts.model)} can work with the files on your PC`}. Anything you start keeps going if you close this.`), recent));
+    const windows = house(pic);
+    paintHello = () => { windows(); recent.replaceChildren(...[...agents, ...chats].sort((a, b) => Boolean(b.asking) - Boolean(a.asking) || Boolean(b.busy) - Boolean(a.busy) || b.updated - a.updated).slice(0, 3).map((c) => chatRow(c))); };
+    paintHello();
+  } else { chat.items.forEach((_, i) => draw(i)); foldAll(); }
   settle();
 }
 function settle() {
@@ -187,6 +200,7 @@ function settle() {
   document.title = chat?.title ? `${chat.title} · Housecall` : 'Housecall';
   if (chat && !chat.agent) for (const k of ['model', 'effort', 'mode', 'cwd']) if (chat[k]) opts[k] = chat[k];
   drawOptions(); goButton();
+  foldSteps([...$('log').querySelectorAll('.steps')].at(-1));
   if (stick) $('scroll').scrollTop = $('scroll').scrollHeight;
   $('down').hidden = stick || !chat?.items.length;
   moth.wake();
@@ -199,7 +213,9 @@ function soon(i) {
   requestAnimationFrame(() => { queued = false; if (chat?.items[i]) { draw(i); settle(); } });
 }
 $('scroll').addEventListener('scroll', () => {
-  const b = $('scroll'); stick = b.scrollHeight - b.scrollTop - b.clientHeight < 60; $('down').hidden = stick || !chat?.items.length; moth.wake();
+  const b = $('scroll'), was = stick; stick = b.scrollHeight - b.scrollTop - b.clientHeight < 60;
+  if (stick && !was && chat) foldAll(); // what finished while they were reading further up
+  $('down').hidden = stick || !chat?.items.length; moth.wake();
 }, { passive: true });
 $('down').onclick = () => { stick = true; $('scroll').scrollTo({ top: $('scroll').scrollHeight, behavior: still.matches ? 'auto' : 'smooth' }); };
 $('log').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('.path-link')) openFile(e.target.textContent, usePath); });
@@ -291,7 +307,7 @@ function usePath(path) {
   const t = $('text'); t.value = `${t.value}${t.value && !/\s$/.test(t.value) ? ' ' : ''}\`${path}\` `; grow(); t.focus();
 }
 function hints() {
-  const m = /^\/([\w:.-]*)$/.exec($('text').value), hits = m ? commands.filter((c) => c.toLowerCase().includes(m[1].toLowerCase())).slice(0, 30) : [];
+  const m = /^\/([\w:.-]*)$/.exec($('text').value), hits = m && kindOf(opts.model) === 'claude' ? commands.filter((c) => c.toLowerCase().includes(m[1].toLowerCase())).slice(0, 30) : [];
   $('hints').hidden = !hits.length;
   $('hints').replaceChildren(...hits.map((c) => button('', `/${c}`, () => { $('text').value = `/${c} `; grow(); $('text').focus(); })));
 }
@@ -356,10 +372,11 @@ async function loadCommands() { try { ({ commands, home } = await api('/api/comm
 const nameOf = (list, id) => list.find((x) => x[0] === id)?.[1] || id;
 function drawOptions() {
   if (chat?.agent) { $('options-name').textContent = 'Terminal'; return; }
-  const bits = [nameOf(MODELS, opts.model)];
-  if (opts.effort !== 'default') bits.push(nameOf(EFFORTS, opts.effort));
-  if (opts.mode !== 'auto') bits.push(nameOf(MODES, opts.mode));
-  $('options-name').textContent = bits.join(' · ');
+  const own = kindOf(opts.model) !== 'claude', bits = opts.model === 'default' ? [] : [modelName(opts.model)];
+  if (own && !OWN_MODES.some((x) => x[0] === opts.mode)) opts.mode = 'default';
+  if (!own && opts.effort !== 'default') bits.push(nameOf(EFFORTS, opts.effort));
+  if (opts.mode !== (own ? 'default' : 'auto')) bits.push(nameOf(own ? OWN_MODES : MODES, opts.mode));
+  $('options-name').textContent = bits.join(' · ') || 'Options';
 }
 // what a terminal session shows right now, with the keys to answer it
 function terminalSheet() {
@@ -371,23 +388,29 @@ function terminalSheet() {
 }
 $('options').onclick = () => {
   if (chat?.agent) return terminalSheet();
-  const help = el('p', '', MODE_HELP[opts.mode]);
   const put = async (k, v) => {
-    if (v === 'bypassPermissions' && !await confirmBox('Let Claude do anything on the PC without asking or being checked? This stays on for this chat until you change it.', 'Never ask')) return false;
+    if (v === 'bypassPermissions' && !await confirmBox(`Let ${kindOf(opts.model) === 'claude' ? 'Claude' : 'this model'} do anything on the PC without asking or being checked? This stays on for this chat until you change it.`, 'Never ask')) return false;
     if (chat) { try { await api(`/api/chats/${chat.id}/options`, 'POST', { [k]: v }); } catch (e) { toast(e.message, true); return false; } }
-    opts[k] = v; if (chat) chat[k] = v; if (k === 'mode') help.textContent = MODE_HELP[v];
+    opts[k] = v; if (chat) chat[k] = v;
     drawOptions();
   };
   const part = (t, ...kids) => el('section', '', el('h3', '', t), ...kids), where = el('p', 'path', opts.cwd || home || 'Your home folder');
-  const parts = [part('Model', choices('Model', MODELS, opts.model, (v) => put('model', v))), part('Effort', choices('Effort', EFFORTS, opts.effort, (v) => put('effort', v))), part('Permission', help, choices('Permission', MODES, opts.mode, (v) => put('mode', v)))];
-  const folder = part('Folder Claude works in', where);
+  const own = kindOf(opts.model) !== 'claude';
+  const parts = [part('Model', modelList(opts.model, async (v) => {
+    const was = kindOf(opts.model); if (await put('model', v) === false) return false;
+    if (kindOf(v) !== was) { opts.mode = own ? 'auto' : 'default'; drawOptions(); box.close(); $('options').onclick(); }
+    if (!chat) drawAll();
+  }, chat && kindOf(chat.model)))];
+  if (!own) parts.push(part('Effort', choices('Effort', EFFORTS, opts.effort, (v) => put('effort', v), 3)));
+  const folder = part('Folder it works in', where);
   if (!chat) folder.append(button('quiet', 'Choose a folder', () => browse({ start: opts.cwd || home, pick: (p) => { opts.cwd = p; where.textContent = p; } })));
-  parts.push(folder);
+  parts.push(folder, part('Permission', choices('Permission', own ? OWN_MODES : MODES, opts.mode, (v) => put('mode', v), 1)));
   if (chat) {
     const name = el('input', 'field'); name.value = chat.title; name.maxLength = 70; name.setAttribute('aria-label', 'Chat name');
     parts.unshift(part('Name', el('div', 'inline', name, button('quiet', 'Rename', async () => { try { await api(`/api/chats/${chat.id}/options`, 'POST', { title: name.value }); toast('Renamed'); } catch (e) { toast(e.message, true); } }))));
+    parts.push(el('section', '', button('danger', 'Delete chat', async () => { if (await askDelete(chat)) box.close(); })));
   }
-  sheet(chat ? 'This chat' : 'New chat', ...parts);
+  const box = sheet(chat ? 'This chat' : 'New chat', ...parts);
 };
 
 // ---------- side panel, by button or by swiping ----------
@@ -492,7 +515,7 @@ async function gate() {
   if (me.signedIn) return enter();
   setup = Boolean(me.needsSetup);
   const locked = setup && !me.canSetUp;
-  $('gate-text').textContent = me.down ? "Can't reach the PC. Check the VPN, then reload." : locked ? 'No password yet. Open this page on the PC itself to choose one.' : setup ? 'Choose a password. Anyone who has it can use this PC, so make it a long one.' : 'Claude, on your PC at home.';
+  $('gate-text').textContent = me.down ? "Can't reach the PC. Check the VPN, then reload." : locked ? 'No password yet. Open this page on the PC itself to choose one.' : setup ? 'Choose a password. Anyone who has it can use this PC, so make it a long one.' : 'Your PC, from your phone.';
   $('gate-form').hidden = locked;
   $('pw').autocomplete = setup ? 'new-password' : 'current-password';
   $('pw2-row').hidden = !setup; $('pw2').required = setup;
@@ -510,12 +533,22 @@ $('gate-form').addEventListener('submit', async (e) => {
   try { await api(setup ? '/api/setup' : '/api/login', 'POST', { password: $('pw').value }); $('pw').value = $('pw2').value = ''; enter(); } catch (x) { $('gate-error').textContent = x.message; }
   $('gate-go').disabled = false;
 });
-function enter() {
-  $('gate').hidden = true; $('app').hidden = false;
+// Settings and the first visit share these pages
+async function chooseAi() {
+  hideScreen(); moth.hide(); cat.hide(); $('app').hidden = true;
+  await setUpAi();
+  $('app').hidden = false; opts = fresh(); $('app').classList.toggle('no-ai', !anyAi());
+}
+onChangeAi(async () => { await chooseAi(); if (chat) go(null, true); show('config'); });
+async function enter() {
+  $('gate').hidden = true;
+  try { await loadAi(); } catch (e) { toast(e.message, true); }
+  if (!ai.set) await chooseAi();
+  opts = fresh(); $('app').classList.toggle('no-ai', !anyAi()); $('app').hidden = false;
   const at = location.hash.slice(1);
   chat = /^(s:)?[0-9a-f-]{36}$/.test(at) ? { id: at, title: '', busy: false, items: [], agent: at.startsWith('s:') } : null;
   if (!chat) drawAll();
-  show(at === 'screen' ? 'pc' : at === 'settings' ? 'config' : 'room');
+  show(at === 'screen' || (!anyAi() && at !== 'settings') ? 'pc' : at === 'settings' ? 'config' : 'room');
   grow(); connect(); loadCommands();
 }
 gate();

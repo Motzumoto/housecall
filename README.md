@@ -17,6 +17,12 @@ The house is the chat list. Each window is a chat: **lit** while Claude works, *
 |---|---|---|
 | ![A finished chat with a table and a link to a file](docs/chat.png) | ![Browsing a folder on the PC](docs/files.png) | ![Claude Code settings with a search box](docs/settings.png) |
 
+**Pick what answers your chats**
+- The first time you sign in, choose Claude Code, models on your own PC, a service with an API key, or no AI at all. Pick more than one if you like, and change it later in Settings.
+- Models on your PC work through [Ollama](https://ollama.com), LM Studio or any server that speaks the OpenAI chat format. So do OpenAI, OpenRouter and other services.
+- These models can list, read, write and edit files and run PowerShell commands. They ask you first for every change, every command and anything outside the chat's folder, unless you loosen that.
+- With no AI, Housecall is just your screen and files.
+
 **Claude Code chats**
 - Chats run on the PC, so they keep going when you close the page.
 - Approve or refuse steps, answer questions and review plans from the phone.
@@ -45,7 +51,7 @@ The house is the chat list. Each window is a chat: **lit** while Claude works, *
 
 ## Install
 
-You need 64-bit Windows 10 (1809) or newer. Chats need [Claude Code](https://claude.com/claude-code), installed and signed in. The screen needs a graphics card that can encode H.264.
+You need 64-bit Windows 10 (1809) or newer. Claude Code chats need [Claude Code](https://claude.com/claude-code), installed and signed in. Other chats need a model server or an API key. The screen needs a graphics card that can encode H.264.
 
 1. Download `housecall-…-win-x64.zip` from the [latest release](https://github.com/Motzumoto/housecall/releases/latest) and extract all of it.
 2. Double-click `install.cmd` and say yes to the administrator prompt. The release isn't code-signed, so Windows may warn you first: choose **More info**, then **Run anyway**.
@@ -76,11 +82,11 @@ The name points at your PC's home address, so it still only opens at home or ove
 
 ## Safety
 
-- **The password is the whole lock.** Someone who gets in can run commands and answer admin prompts. Five wrong tries mean a five-minute wait.
+- **The password is the whole lock.** Someone who gets in can run commands and answer admin prompts. Five wrong tries mean a five-minute wait, and each further five doubles it, up to an hour.
 - **Never forward ports 443, 8470 or 8480 to 8499.** Without https the page is plain http, so it relies on your network or VPN being private. The screen link is always encrypted.
 - **On a laptop**, a café's Wi-Fi also uses private addresses, so people there could reach the sign-in page. Run `Stop-Service HousecallWeb` as administrator before you go, or keep Housecall on a PC that stays home.
 - The part that faces the network runs as its own Windows account with no special rights. Only that account can talk to the part that controls the screen, and only an administrator can change the program files.
-- Nothing is sent to the author. Claude Code talks to Anthropic as usual, notifications pass through your phone maker's or browser's push service encrypted for your phone, and https setup talks to Cloudflare and Let's Encrypt.
+- Nothing is sent to the author. Claude Code talks to Anthropic as usual. If you add an API key, that service gets those chats and whatever the model reads for them. The key is kept in `%LOCALAPPDATA%\Housecall\ai.json`, readable by your Windows account. Models on your PC send nothing out. Also, notifications pass through your phone maker's or browser's push service encrypted for your phone, and https setup talks to Cloudflare and Let's Encrypt.
 
 ## When something is wrong
 
@@ -102,7 +108,7 @@ The screen has been tested on an AMD RX 5700 XT. It uses Windows' own encoder in
 |---|---|---|
 | `front.js`, `rtc.js`, `cert.js` | service `HousecallWeb`, its own account with no special rights | Password, page, https, video and sound to the phone |
 | `host/` (Rust) | service `HousecallScreen`, the system account | Captures and encodes the monitors, takes input |
-| `server.js` | scheduled task `Housecall chats`, as you | Chats, files, Claude Code settings |
+| `server.js` | scheduled task `Housecall chats`, as you | Chats, files, Claude Code settings. `ai.js` runs the chats that don't use Claude Code |
 | `public/` | your phone | The page, in plain JavaScript with no build step |
 
 To build it yourself, with Node 24 and Rust:

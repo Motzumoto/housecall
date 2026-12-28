@@ -25,7 +25,7 @@ export function hostAllowed(host, port, pcName, tailscale = false) {
 }
 
 const base = (p) => String(p).split(/[\\/]/).pop();
-const VERBS = { Read: 'Read', Edit: 'Edited', Write: 'Wrote', NotebookEdit: 'Edited', Grep: 'Searched for', Glob: 'Looked for', WebSearch: 'Searched the web for', WebFetch: 'Opened', Skill: 'Used', Agent: 'Asked a helper to', Task: 'Asked a helper to' };
+const VERBS = { Read: 'Read', List: 'Looked in', Edit: 'Edited', Write: 'Wrote', NotebookEdit: 'Edited', Grep: 'Searched for', Glob: 'Looked for', WebSearch: 'Searched the web for', WebFetch: 'Opened', Skill: 'Used', Agent: 'Asked a helper to', Task: 'Asked a helper to' };
 
 // Turns a tool call into the one line shown in the chat, plus the detail behind it.
 export function toolItem({ id, name, input = {} }) {
@@ -120,3 +120,16 @@ export function lastWords(items, needs) {
 
 // Errors made here carry an HTTP status. Others can have numbers of their own, like a timeout's 23.
 export const httpCode = (e) => (Number.isInteger(e.code) && e.code >= 400 && e.code < 600 ? e.code : 0);
+
+// Login throttle, per source address. Five wrong tries lock it; each further lockout waits twice as
+// long, up to an hour, so a device grinding away on the home network or tailnet gets nowhere.
+const LOCK_TRIES = 5, LOCK_BASE = 5 * 60_000, LOCK_CAP = 60 * 60_000;
+/** Milliseconds still to wait, or 0 to let the attempt through. */
+export const loginWait = (f, now) => (f && f.until > now ? f.until - now : 0);
+/** The new state after a wrong password. */
+export function afterFail(f, now) {
+  const n = (f?.n ?? 0) + 1;
+  if (n < LOCK_TRIES) return { n, strikes: f?.strikes ?? 0, until: f?.until ?? 0 };
+  const strikes = (f?.strikes ?? 0) + 1;
+  return { n: 0, strikes, until: now + Math.min(LOCK_BASE * 2 ** (strikes - 1), LOCK_CAP) };
+}
