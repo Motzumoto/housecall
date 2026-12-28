@@ -95,7 +95,7 @@ const { afterFail, loginWait } = await import('./lib.js');
 }
 // chats without Claude Code
 {
-  const { cleanUrl, ordinary, mustAsk, history, addCall, kindOf } = await import('./ai.js');
+  const { cleanUrl, ordinary, mustAsk, history, addCall, kindOf, onlyOwn } = await import('./ai.js');
   assert.deepEqual(['opus', 'local:a:b', 'api:x', undefined].map(kindOf), ['claude', 'local', 'api', 'claude']);
   assert.equal(cleanUrl(' http://127.0.0.1:11434/v1/ '), 'http://127.0.0.1:11434/v1');
   assert.equal(cleanUrl('http://localhost:1/v1', true), 'http://localhost:1/v1');
@@ -118,6 +118,7 @@ const { afterFail, loginWait } = await import('./lib.js');
   const call = { role: 'assistant', content: '', tool_calls: [{ id: 'a' }, { id: 'b' }] }, u = { role: 'user', content: 'x' };
   assert.deepEqual(history([u, call, { role: 'tool', tool_call_id: 'a', content: '1' }, u]).map((m) => m.tool_call_id || m.role), ['user', 'assistant', 'a', 'b', 'user']);
   const long = history([{ role: 'user', content: 'y'.repeat(300_000) }, call, u]); assert.deepEqual(long, [u]); // the oldest turn goes, whole
+  assert.deepEqual(onlyOwn('Write', { file_path: 'a', content: 'b', command: 'echo hi', description: 'x' }), { file_path: 'a', content: 'b' }); // the card shows what really happens
   const calls = []; addCall(calls, { index: 0, id: 'a', function: { name: 'Read', arguments: '{"f' } }); addCall(calls, { index: 0, function: { arguments: '":1}' } }); addCall(calls, { index: 0, id: 'b', function: { name: 'List', arguments: {} } });
   assert.deepEqual(calls.map((c) => [c.name, c.args]), [['Read', '{"f":1}'], ['List', '{}']]);
 }

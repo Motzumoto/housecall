@@ -18,6 +18,13 @@ const TOOLS = [
   tool('Run', 'Run a Windows PowerShell command and get its output.', { command: text('The command') }, ['command']),
 ];
 const NEEDS = Object.fromEntries(TOOLS.map((t) => [t.function.name, t.function.parameters.required]));
+const SYSTEM = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32'); // by full path, so a program of the same name in a chat's folder is never used
+
+/** Only what a tool takes. Anything extra could change what the approval card shows. */
+export function onlyOwn(name, a) {
+  const takes = TOOLS.find((t) => t.function.name === name)?.function.parameters.properties || {};
+  return Object.fromEntries(Object.keys(takes).filter((k) => Object.hasOwn(a, k)).map((k) => [k, a[k]]));
+}
 
 /** 'claude', 'local' or 'api', from a chat's model. */
 export const kindOf = (model) => /^(local|api):/.exec(model || '')?.[1] || 'claude';
@@ -99,10 +106,10 @@ function run(command, cwd, signal) {
   return new Promise((done) => {
     const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^HOUSECALL/i.test(k)));
     const line = `$ProgressPreference='SilentlyContinue';[Console]::OutputEncoding=[Text.Encoding]::UTF8;${command}`;
-    const p = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-OutputFormat', 'Text', '-EncodedCommand', Buffer.from(line, 'utf16le').toString('base64')], { cwd, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const p = spawn(path.join(SYSTEM, 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-OutputFormat', 'Text', '-EncodedCommand', Buffer.from(line, 'utf16le').toString('base64')], { cwd, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '', over = false;
     const end = (ok, extra = '') => { if (over) return; over = true; clearTimeout(timer); signal.removeEventListener('abort', stop); done({ ok, out: cut(out.trim()) + extra || 'Done, with no output.' }); };
-    const kill = () => spawn('taskkill', ['/PID', String(p.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => p.kill());
+    const kill = () => spawn(path.join(SYSTEM, 'taskkill.exe'), ['/PID', String(p.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => p.kill());
     const stop = () => { kill(); end(false, '\n[stopped]'); };
     const timer = setTimeout(() => { kill(); end(false, `\n[stopped after ${RUN_MS / 1000} seconds]`); }, RUN_MS);
     signal.addEventListener('abort', stop);
@@ -160,7 +167,7 @@ export async function reply(c, conf, s, on) {
     c.msgs.push({ role: 'assistant', content: said, ...(calls.length && { tool_calls: calls.map((x) => ({ id: x.id, type: 'function', function: { name: x.name, arguments: parse(x.args) ? x.args || '{}' : '{}' } })) }) });
     if (!calls.length) { if (!said.trim()) on.push({ r: 'note', t: 'The model sent an empty reply.' }); return; }
     for (const call of calls) {
-      const a = parse(call.args); let res;
+      const raw = parse(call.args), a = raw && onlyOwn(call.name, raw); let res;
       const need = NEEDS[call.name], good = need && a && need.every((k) => typeof a[k] === 'string');
       const i = on.push(toolItem({ id: call.id, name: call.name || 'Unknown tool', input: a || {} }));
       if (!good) {

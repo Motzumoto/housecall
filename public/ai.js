@@ -70,7 +70,7 @@ export function setUpAi() {
     // one page for each kind that needs an address, then the model
     async function step(left) {
       if (!left.length) return last();
-      const kind = left[0], local = kind === 'local', known = local ? LOCAL : SERVICES, have = ai[kind];
+      const kind = left[0], local = kind === 'local', closed = !local && !(await api('/api/home')).keySafe, known = local ? LOCAL : SERVICES, have = ai[kind];
       const url = el('input', 'field'), key = el('input', 'field'), chips = el('div', 'chips'); url.value = have || known[0][0];
       url.inputMode = 'url'; url.autocapitalize = 'off'; url.spellcheck = false; url.setAttribute('aria-label', 'Address');
       key.type = 'password'; key.autocomplete = 'off'; key.placeholder = have ? 'Saved. Paste a new one to replace it' : 'API key'; key.setAttribute('aria-label', 'API key');
@@ -78,9 +78,10 @@ export function setUpAi() {
       const paint = () => { for (const b of chips.children) b.setAttribute('aria-checked', b.dataset.url === url.value || (!b.dataset.url && !known.some((x) => x[0] === url.value))); };
       for (const [u, name] of [...known, ['', 'Another']]) { const b = button('chip', name, () => { url.value = u; paint(); if (!u) url.focus(); }); b.dataset.url = u; b.setAttribute('role', 'radio'); chips.append(b); }
       chips.setAttribute('role', 'radiogroup'); url.oninput = paint; paint();
-      page(local ? 'Where do your models run?' : 'Which service?', local ? 'Start the model server on the PC first. Any server that speaks the OpenAI format works.' : 'The key is saved in your Windows account on the PC and only goes to this service.', [chips, el('div', 'stack', url, local ? null : key)], {
-        name: 'Connect', wait: 'Connecting',
+      page(local ? 'Where do your models run?' : 'Which service?', local ? 'Start the model server on the PC first. Any server that speaks the OpenAI format works.' : 'The key is saved in your Windows account on the PC and only goes to this service.', closed ? [el('p', 'error', `This connection isn't encrypted, so don't type a key here. Open Housecall on the PC itself, at http://localhost:8470, or over https.${have ? ' The key you saved still works.' : ''}`)] : [chips, el('div', 'stack', url, local ? null : key)], {
+        name: closed ? (have ? 'Keep the saved key' : 'Skip this one') : 'Connect', wait: 'Connecting',
         run: async () => {
+          if (closed) { if (!have) { picked.delete('api'); if (!picked.size) throw new Error('Nothing else is picked. Go back and choose something else for now.'); } return step(left.slice(1)); } // before anything is sent
           if (local) { ai = await api('/api/ai', 'POST', { local: url.value.trim() || '-' }); if (!ai.models.local?.length) throw new Error('It answered, but has no models yet. Download one, then connect again.'); } else if (key.value.trim() || url.value.trim() !== have) ai = await api('/api/ai/key', 'POST', { url: url.value, key: key.value });
           await step(left.slice(1));
         },

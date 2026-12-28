@@ -120,7 +120,8 @@ function address() {
   const end = new Date(home.until).toLocaleDateString(undefined, { day: 'numeric', month: 'long' });
   const out = [top, el('p', 'lead', `https://${home.name} only opens on your home network or VPN. ${home.key ? `Its certificate renews itself. This one lasts until ${end}.` : `Its certificate lasts until ${end}. Add a Cloudflare key so it can renew itself.`}`)];
   if (home.problem) out.push(el('p', 'error', `The last renewal failed. ${home.problem}`));
-  if (!home.key || home.problem) {
+  if ((!home.key || home.problem) && !(home.safe || home.canSetUp)) out.push(el('p', 'lead', 'To add a key, open the https address above.'));
+  else if (!home.key || home.problem) {
     const f = el('input', 'field'); f.type = 'password'; f.autocomplete = 'off'; f.placeholder = 'Cloudflare key'; f.setAttribute('aria-label', 'Cloudflare key');
     const go = button('quiet', 'Save key', async () => { go.disabled = true; try { home = await api('/api/home/key', 'POST', { key: f.value }); toast('Key saved. It works.'); draw(true); } catch (e) { toast(e.message, true); } go.disabled = false; });
     out.push(el('div', 'inline', f, go));

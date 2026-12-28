@@ -109,9 +109,10 @@ async function handle(req, res) {
     return json(res, 200, {});
   }
   if (url.pathname === '/api/login' && post) {
+    const { password } = await body(req);
+    // nothing below waits, so tries sent side by side are still counted one by one
     const now = Date.now(), wait = loginWait(fails.get(from), now);
     if (wait > 0) return json(res, 429, { error: `Too many tries. Wait ${Math.ceil(wait / 60_000)} min.` });
-    const { password } = await body(req);
     if (!auth || typeof password !== 'string' || !timingSafeEqual(hash(password, auth.salt), Buffer.from(auth.hash, 'hex'))) {
       fails.set(from, afterFail(fails.get(from), now));
       if (fails.size > 1000) for (const [k, v] of fails) if (loginWait(v, now) === 0 && v.n === 0) fails.delete(k); // keep the map from growing without bound
@@ -129,7 +130,7 @@ async function handle(req, res) {
     setTailscale(on);
     return json(res, 200, tailStatus());
   }
-  if (url.pathname === '/api/home' && !post) return json(res, 200, { ...home.status(), safe, canSetUp: isLoopback(from) });
+  if (url.pathname === '/api/home' && !post) return json(res, 200, { ...home.status(), safe, canSetUp: isLoopback(from), keySafe: safe || isLoopback(from) || isTailscale(from) });
   if (url.pathname === '/api/home/setup' && post) {
     if (!isLoopback(from)) return json(res, 403, { error: `Set this up on the PC itself, at http://localhost:${PORT}, so the key isn't sent in the open.` });
     const b = await body(req), address = await ownAddress();
