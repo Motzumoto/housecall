@@ -1,6 +1,6 @@
 // Every Claude Code setting, plus CLAUDE.md, plugins, MCP servers and the raw file.
 import { $, api, button, confirmBox, el, toast } from './core.js';
-import { ai, aiPart, loadAi } from './ai.js';
+import { ai, aiPart, change, loadAi } from './ai.js';
 
 let data = null, home = {}, push = null, tail = null, tab = 'app', signOut = () => {}, changeAi = () => {};
 export const onChangeAi = (f) => { changeAi = f; };
@@ -57,6 +57,23 @@ function setting(x) {
   return row;
 }
 
+const own = () => Boolean(ai.local || ai.api); // chats that don't use Claude Code
+// MCP servers for those chats. Claude Code keeps its own list.
+function ownServers() {
+  const top = el('h3', '', ai.claude ? 'For your other models' : 'MCP servers'), put = async (b, done) => { try { await change(b); toast(done); draw(true); } catch (e) { toast(e.message, true); } };
+  const rows = ai.servers.map((x) => {
+    const row = el('div', 'setting', el('div', 'setting-top', el('div', '', el('b', '', x.name), el('code', '', x.about + (x.tools === null ? '' : `, ${x.tools} tool${x.tools === 1 ? '' : 's'}`))), button('icon', `Remove ${x.name}`, async () => { if (await confirmBox(`Remove the ${x.name} server?`, 'Remove it')) put({ removeServer: x.name }, 'Server removed.'); }, 'bin')));
+    if (x.problem) row.append(el('p', 'error', x.problem));
+    if (x.allow.length) row.append(el('p', '', `Never asks for: ${x.allow.join(', ')}`), button('undo', 'Ask me again', () => put({ askAgain: x.name }, 'It asks again now.')));
+    return row;
+  });
+  const out = [top, el('p', 'lead', 'Extra tools for your models. They ask you before each use, and you can allow a tool for good. Small models do better with only a few.'), ...(rows.length ? rows : [el('p', 'none', 'No servers yet.')]), el('h3', '', 'Add one')];
+  if (!(home.safe || home.canSetUp || home.keySafe)) return [...out, el('p', 'lead', "Server settings can hold keys, and this connection isn't encrypted. Add it on the PC itself, at http://localhost:8470, or over https.")];
+  const name = el('input', 'field'), conf = el('textarea', 'field code-field'); name.placeholder = 'Name'; name.setAttribute('aria-label', 'Server name'); name.autocapitalize = 'off'; conf.rows = 7; conf.spellcheck = false; conf.setAttribute('aria-label', 'Server settings'); conf.placeholder = '{ "command": "npx", "args": ["-y", "..."] }';
+  const add = button('main', 'Add server', async () => { add.disabled = true; add.textContent = 'Starting it. This can take a minute'; try { await change({ name: name.value, config: conf.value }, '/api/ai/server'); toast('Server added.'); draw(true); } catch (e) { toast(e.message, true); } add.disabled = false; add.textContent = 'Add server'; });
+  return [...out, el('p', 'lead', 'Paste the JSON from its instructions. The name is only needed when the JSON has none. Only add servers you trust: they run on this PC as you.'), el('div', 'stack', name, conf, add)];
+}
+
 const tabs = {
   app: ['Housecall', () => [...aiPart(() => changeAi()), ...notifications(), ...address(), ...tailscale(), el('h3', '', 'This device'), el('p', 'lead', 'Signing out only affects this device. To change the password, follow the steps in the README.'), el('div', 'actions', button('quiet', 'Sign out', () => signOut()))]],
   settings: ['Claude Code', () => {
@@ -77,9 +94,10 @@ const tabs = {
     return [el('p', 'lead', 'Turn installed plugins on or off. To add a new one, ask Claude in a chat.'), ...(names.length ? names.map((n) => { const [name, from] = n.split('@'); return el('div', 'setting', el('div', 'setting-top', el('div', '', el('b', '', name), el('code', '', from || '')), toggle(name, now[n], (v) => save({ key: 'enabledPlugins', value: { ...now, [n]: v } })))); }) : [el('p', 'none', 'No plugins are set up.')])];
   }],
   servers: ['MCP servers', () => {
+    if (!ai.claude) return ownServers();
     const name = el('input', 'field'), conf = el('textarea', 'field code-field'); name.placeholder = 'Name'; name.setAttribute('aria-label', 'Server name'); name.autocapitalize = 'off'; conf.rows = 5; conf.spellcheck = false; conf.setAttribute('aria-label', 'Server config'); conf.placeholder = '{ "type": "http", "url": "https://..." }';
     const add = button('main', 'Add server', async () => { add.disabled = true; await save({ server: { name: name.value.trim(), config: conf.value } }, 'Server added.'); add.disabled = false; });
-    return [el('p', 'lead', 'Extra tools Claude can use on this PC.'), ...(data.servers.length ? data.servers.map((x) => el('div', 'setting', el('div', 'setting-top', el('div', '', el('b', '', x.name), el('code', '', x.about)), button('icon', `Remove ${x.name}`, async () => { if (await confirmBox(`Remove the ${x.name} server from Claude Code?`, 'Remove it')) save({ server: { name: x.name, remove: true } }, 'Server removed.'); }, 'bin')))) : [el('p', 'none', 'No servers of your own yet.')]), el('h3', '', 'Add one'), el('div', 'stack', name, conf, add)];
+    return [...(own() ? [...ownServers(), el('h3', '', 'For Claude Code')] : []), el('p', 'lead', 'Extra tools Claude can use on this PC.'), ...(data.servers.length ? data.servers.map((x) => el('div', 'setting', el('div', 'setting-top', el('div', '', el('b', '', x.name), el('code', '', x.about)), button('icon', `Remove ${x.name}`, async () => { if (await confirmBox(`Remove the ${x.name} server from Claude Code?`, 'Remove it')) save({ server: { name: x.name, remove: true } }, 'Server removed.'); }, 'bin')))) : [el('p', 'none', 'No servers of your own yet.')]), el('h3', '', 'Add one'), el('div', 'stack', name, conf, add)];
   }],
   raw: ['settings.json', () => {
     const f = el('textarea', 'field code-field tall'); f.value = data.raw; f.setAttribute('aria-label', 'settings.json'); f.spellcheck = false;
@@ -141,9 +159,9 @@ function tailscale() {
   return [top, about, row];
 }
 function draw(keep) {
-  if (!ai.claude) tab = 'app'; // the rest is about Claude Code
+  if (!ai.claude && !(tab === 'servers' && own())) tab = 'app'; // the rest is about Claude Code
   const top = $('config-in').scrollTop;
-  $('tabs').replaceChildren(...Object.entries(tabs).filter(([id, t]) => Array.isArray(t) && (ai.claude || id === 'app')).map(([id, [name]]) => { const b = button('tab', name, () => { tab = id; draw(); }); b.setAttribute('aria-current', id === tab ? 'page' : 'false'); return b; }));
+  $('tabs').replaceChildren(...Object.entries(tabs).filter(([id, t]) => Array.isArray(t) && (ai.claude || id === 'app' || (id === 'servers' && own()))).map(([id, [name]]) => { const b = button('tab', name, () => { tab = id; draw(); }); b.setAttribute('aria-current', id === tab ? 'page' : 'false'); return b; }));
   $('config-body').replaceChildren(...tabs[tab][1]());
   $('config-in').scrollTop = keep ? top : 0;
   $('tabs').querySelector('[aria-current=page]').scrollIntoView({ inline: 'center', block: 'nearest' });

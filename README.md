@@ -21,6 +21,7 @@ The house is the chat list. Each window is a chat: **lit** while Claude works, *
 - The first time you sign in, choose Claude Code, models on your own PC, a service with an API key, or no AI at all. Pick more than one if you like, and change it later in Settings.
 - Models on your PC work through [Ollama](https://ollama.com), LM Studio or any server that speaks the OpenAI chat format. So do OpenAI, OpenRouter and other services.
 - These models can list, read, write and edit files and run PowerShell commands. They ask you first for every change, every command and anything outside the chat's folder, unless you loosen that.
+- Give these models more tools with [MCP](https://modelcontextprotocol.io) servers: paste the JSON from a server's instructions under **Settings > MCP servers**. Each use asks you first, until you allow a tool for good. Servers that need a browser sign-in don't work yet.
 - With no AI, Housecall is just your screen and files.
 
 **Claude Code chats**
@@ -116,7 +117,7 @@ The screen has been tested on an AMD RX 5700 XT. It uses Windows' own encoder in
 |---|---|---|
 | `front.js`, `rtc.js`, `cert.js` | service `HousecallWeb`, its own account with no special rights | Password, page, https, video and sound to the phone |
 | `host/` (Rust) | service `HousecallScreen`, the system account | Captures and encodes the monitors, takes input |
-| `server.js` | scheduled task `Housecall chats`, as you | Chats, files, Claude Code settings. `ai.js` runs the chats that don't use Claude Code |
+| `server.js` | scheduled task `Housecall chats`, as you | Chats, files, Claude Code settings. `ai.js` runs the chats that don't use Claude Code, `mcp.js` their MCP servers |
 | `public/` | your phone | The page, in plain JavaScript with no build step |
 
 To build it yourself, with Node 24 and Rust:

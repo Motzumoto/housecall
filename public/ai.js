@@ -1,7 +1,8 @@
 // What answers the chats: Claude Code, models on this PC, a service with a key, or nothing. Asked once, changed in Settings.
 import { $, api, button, el, toast } from './core.js';
 
-export let ai = { set: true, claude: true, found: true, local: '', api: '', model: 'default', models: {}, problems: {} };
+export let ai = { set: true, claude: true, found: true, local: '', api: '', model: 'default', models: {}, problems: {}, servers: [] };
+export const change = async (b, path = '/api/ai') => { ai = await api(path, 'POST', b); return ai; };
 export const loadAi = async () => { ai = await api('/api/ai'); return ai; };
 export const kindOf = (model) => /^(local|api):/.exec(model || '')?.[1] || 'claude';
 export const anyAi = () => ai.claude || Boolean(ai.local || ai.api);

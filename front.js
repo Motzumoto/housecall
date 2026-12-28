@@ -145,7 +145,7 @@ async function handle(req, res) {
   }
   if (url.pathname === '/api/screen/open' && post) return json(res, 200, await openScreen(reachable));
   if (url.pathname === '/api/screen/answer' && post) { const { id, sdp } = await body(req); return json(res, 200, { ok: closeScreen.answer(id, String(sdp)) }); }
-  if (url.pathname === '/api/ai/key' && post && !(safe || isLoopback(from) || isTailscale(from))) return json(res, 403, { error: `Add the key on the PC itself, at http://localhost:${PORT}, or over https, so it isn't sent in the open.` });
+  if (['/api/ai/key', '/api/ai/server'].includes(url.pathname) && post && !(safe || isLoopback(from) || isTailscale(from))) return json(res, 403, { error: `Add the key on the PC itself, at http://localhost:${PORT}, or over https, so it isn't sent in the open.` });
   if (url.pathname.startsWith('/api/')) return passOn(req, res);
   return json(res, 404, { error: 'Not found.' });
 }

@@ -123,7 +123,7 @@ function request(it) {
   if (it.kind === 'plan') { const p = el('div', 'plan it'); p.innerHTML = md(it.detail); card.append(p); } else card.append(el('p', '', `Uses ${it.tool.replace(/^mcp__/, '').replace(/_+/g, ' ')} on the PC`), el('pre', '', el('code', '', it.detail)));
   const why = el('input', 'field'); why.placeholder = it.kind === 'plan' ? 'What to change, if anything' : 'If not, what to do instead'; why.setAttribute('aria-label', why.placeholder);
   const acts = el('div', 'actions', button('main', it.kind === 'plan' ? 'Go ahead' : 'Allow', () => reply(it, { allow: true }, card)), button('danger', it.kind === 'plan' ? 'Keep planning' : "Don't allow", () => reply(it, { allow: false, note: why.value }, card)));
-  if (it.always?.length) acts.append(button('quiet', 'Always allow', async () => { if (await confirmBox(`Always allow this from now on? It's saved in Claude Code's rules:\n${it.always.join('\n')}`, 'Always allow', 'main')) reply(it, { allow: true, always: true }, card); }));
+  if (it.always?.length) acts.append(button('quiet', 'Always allow', async () => { if (await confirmBox(`Always allow this from now on? ${kindOf(chat.model) === 'claude' ? "It's saved in Claude Code's rules" : 'You can undo it under MCP servers in Settings'}:\n${it.always.join('\n')}`, 'Always allow', 'main')) reply(it, { allow: true, always: true }, card); }));
   card.append(why, acts);
   return card;
 }

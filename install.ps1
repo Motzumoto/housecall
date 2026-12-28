@@ -60,7 +60,7 @@ foreach ($d in "$to\web\public", "$to\web\node_modules", "$to\node_modules") { i
 Copy-Item "$from\public" "$to\web\public" -Recurse
 Copy-Item "$from\node_modules" "$to\node_modules" -Recurse # shared by both halves
 Copy-Item "$from\front.js", "$from\rtc.js", "$from\cert.js", "$from\lib.js", "$from\package.json" "$to\web" -Force
-Copy-Item "$from\server.js", "$from\ai.js", "$from\push.js", "$from\apps.js", "$from\agents.js", "$from\settings.js", "$from\lib.js", "$from\claude-settings-schema.json", "$from\package.json" "$to\chats" -Force
+Copy-Item "$from\server.js", "$from\ai.js", "$from\mcp.js", "$from\push.js", "$from\apps.js", "$from\agents.js", "$from\settings.js", "$from\lib.js", "$from\claude-settings-schema.json", "$from\package.json" "$to\chats" -Force
 
 Get-ChildItem $to -Recurse -File | Unblock-File
 

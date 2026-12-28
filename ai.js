@@ -133,14 +133,14 @@ async function use(name, a, target, cwd, signal) {
 }
 
 const plain = new Set(); // models that turned out to have no tool support
-async function ask(conf, model, messages, signal, onText) {
+async function ask(conf, model, messages, signal, onText, extra) {
   const who = `${conf.url} ${model}`, tools = !plain.has(who);
   let r;
   // shortcut: fetch gives up when nothing arrives for 5 minutes. Use node:http if a slow PC needs longer to load a model.
-  try { r = await fetch(`${conf.url}/chat/completions`, { method: 'POST', headers: headers(conf), signal, body: JSON.stringify({ model, messages, stream: true, ...(tools && { tools: TOOLS }) }) }); } catch (e) { if (signal.aborted) throw e; throw new Error(conf.key ? `Can't reach ${place(conf)}.` : `Nothing answered at ${place(conf)}. Is your model server running?`); }
+  try { r = await fetch(`${conf.url}/chat/completions`, { method: 'POST', headers: headers(conf), signal, body: JSON.stringify({ model, messages, stream: true, ...(tools && { tools: [...TOOLS, ...extra] }) }) }); } catch (e) { if (signal.aborted) throw e; throw new Error(conf.key ? `Can't reach ${place(conf)}.` : `Nothing answered at ${place(conf)}. Is your model server running?`); }
   if (!r.ok) {
     const why = await problem(r, conf);
-    if (tools && r.status === 400 && /tool/i.test(why)) { plain.add(who); return ask(conf, model, messages, signal, onText); }
+    if (tools && r.status === 400 && /tool/i.test(why)) { plain.add(who); return ask(conf, model, messages, signal, onText, extra); }
     throw new Error(why);
   }
   const calls = [], read = new TextDecoder(); let buf = '', said = '';
@@ -161,24 +161,26 @@ async function ask(conf, model, messages, signal, onText) {
 export async function reply(c, conf, s, on) {
   const signal = s.stop.signal, model = c.model.slice(c.model.indexOf(':') + 1);
   const system = `You are a helpful assistant on the user's Windows PC. The user reads this in a small web chat, usually on a phone, so keep replies short. Working folder: ${c.cwd}. Today is ${new Date().toDateString()}. Use tools only when the request needs this PC. To hand over a file, write its full Windows path in backticks.`;
+  const more = await on.mcp.tools(), extra = [...more.map.values()].map((t) => t.spec); signal.throwIfAborted();
+  for (const p of more.problems) on.push({ r: 'note', t: p });
   for (let step = 0; step < MAX_STEPS; step++) {
     let at = null; const parse = (t) => { try { return Object(JSON.parse(t || '{}')); } catch { return null; } };
-    const { said, calls } = await ask(conf, model, [{ role: 'system', content: system }, ...history(c.msgs)], signal, (d) => { if (at === null) { if (!d.trim()) return; at = on.push({ r: 'a', t: '' }); } on.text(at, d); });
+    const { said, calls } = await ask(conf, model, [{ role: 'system', content: system }, ...history(c.msgs)], signal, (d) => { if (at === null) { if (!d.trim()) return; at = on.push({ r: 'a', t: '' }); } on.text(at, d); }, extra);
     c.msgs.push({ role: 'assistant', content: said, ...(calls.length && { tool_calls: calls.map((x) => ({ id: x.id, type: 'function', function: { name: x.name, arguments: parse(x.args) ? x.args || '{}' : '{}' } })) }) });
     if (!calls.length) { if (!said.trim()) on.push({ r: 'note', t: 'The model sent an empty reply.' }); return; }
     for (const call of calls) {
-      const raw = parse(call.args), a = raw && onlyOwn(call.name, raw); let res;
-      const need = NEEDS[call.name], good = need && a && need.every((k) => typeof a[k] === 'string');
+      const raw = parse(call.args), mcp = more.map.get(call.name), a = raw && (mcp ? raw : onlyOwn(call.name, raw)); let res;
+      const need = NEEDS[call.name], good = mcp ? a && !Array.isArray(a) : need && a && need.every((k) => typeof a[k] === 'string');
       const i = on.push(toolItem({ id: call.id, name: call.name || 'Unknown tool', input: a || {} }));
       if (!good) {
-        res = { ok: false, out: need ? `Send ${need.join(' and ')} as text.` : 'There is no tool with that name.' };
+        res = { ok: false, out: mcp ? 'Send the arguments as a JSON object.' : need ? `Send ${need.join(' and ')} as text.` : 'There is no tool with that name.' };
       } else {
-        const target = a.file_path === undefined ? '' : path.resolve(c.cwd, a.file_path);
+        const rule = mcp && `${mcp.server}: ${mcp.tool}`, target = mcp || a.file_path === undefined ? '' : path.resolve(c.cwd, a.file_path);
         if (target) a.file_path = target; // what gets approved is exactly what gets used
         let yes = { allow: true };
-        if (mustAsk(c.mode, call.name, c.cwd, target)) yes = await on.ask(askItem(`ask_${call.id}`, { tool_name: call.name, input: a }));
+        if (mcp ? c.mode !== 'bypassPermissions' && !on.mcp.allowed(rule) : mustAsk(c.mode, call.name, c.cwd, target)) yes = await on.ask(askItem(`ask_${call.id}`, { tool_name: call.name, input: a, ...(mcp && { permission_suggestions: [{ rules: [{ toolName: rule }] }] }) }));
         signal.throwIfAborted();
-        if (yes.allow) try { res = await use(call.name, a, target, c.cwd, signal); } catch (e) { res = { ok: false, out: e.message }; }
+        if (yes.allow) try { res = mcp ? await on.mcp.call(mcp.server, mcp.tool, a, signal) : await use(call.name, a, target, c.cwd, signal); res.out = cut(res.out) || 'Done, with no output.'; } catch (e) { res = { ok: false, out: e.message }; }
         else res = { ok: false, out: yes.note ? `The user said no: ${yes.note}` : 'The user said no.' };
       }
       c.msgs.push({ role: 'tool', tool_call_id: call.id, content: res.out });

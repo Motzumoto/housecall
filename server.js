@@ -10,6 +10,7 @@ import { pipeline } from 'node:stream/promises';
 import { Console } from 'node:console';
 import { toolItem, askItem, safeName, changes, lastWords, httpCode } from './lib.js';
 import { reply, listModels, cleanUrl, kindOf } from './ai.js';
+import { makeMcp, readServers, aboutServer } from './mcp.js';
 import { pushTo } from './push.js';
 import { listApps, openApp } from './apps.js';
 import { listAgents, follow, recent, tellAgent, agentKeys, agentScreen } from './agents.js';
@@ -78,7 +79,8 @@ for (const f of fs.readdirSync(CHATS)) {
 let ai = null;
 try { ai = JSON.parse(fs.readFileSync(AI, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') console.error('could not read ai.json:', e.message); }
 let aiChosen = Boolean(ai) || chats.size > 0; // someone updating keeps what they had
-ai = { claude: true, local: '', api: null, model: 'default', ...ai };
+ai = { claude: true, local: '', api: null, model: 'default', servers: {}, allow: [], ...ai }; // allow: MCP tools that no longer ask
+const mcp = makeMcp(() => ai.servers);
 const confOf = (kind) => (kind === 'local' ? ai.local && { url: ai.local } : kind === 'api' ? ai.api : null);
 const usable = (model) => typeof model === 'string' && (CHOICES.model.includes(model) ? ai.claude : /^(local|api):.{1,200}$/.test(model) && Boolean(confOf(kindOf(model))));
 function saveAi(next) {
@@ -90,7 +92,8 @@ function saveAi(next) {
 async function aiStatus() {
   const models = {}, problems = {};
   await Promise.all(['local', 'api'].map(async (k) => { const conf = confOf(k); if (conf) try { models[k] = await listModels(conf, 5000); } catch (e) { problems[k] = e.message; } }));
-  return { set: aiChosen, claude: ai.claude, found: Boolean(findClaude()), local: ai.local, api: ai.api?.url || '', model: ai.model, models, problems }; // never the key itself
+  return { set: aiChosen, claude: ai.claude, found: Boolean(findClaude()), local: ai.local, api: ai.api?.url || '', model: ai.model, models, problems, // never the keys themselves
+    servers: Object.entries(ai.servers).map(([name, s]) => ({ name, about: aboutServer(s), ...mcp.state(name), allow: ai.allow.filter((r) => r.startsWith(`${name}: `)).map((r) => r.slice(name.length + 2)) })) };
 }
 
 const fileOf = (id) => path.join(CHATS, id + '.json');
@@ -182,6 +185,7 @@ function answerOwn(c, text) {
     push: (item) => push(c, item),
     text: (i, d) => { c.items[i].t += d; toChat(c.id, { k: 'text', i, d }); saveSoon(c); },
     done: (i, res) => { Object.assign(c.items[i], res); toChat(c.id, { k: 'item', i, item: c.items[i] }); saveSoon(c); },
+    mcp: { tools: mcp.tools, call: mcp.call, allowed: (rule) => ai.allow.includes(rule) },
     ask: (item) => new Promise((yes, no) => {
       s.asks.set(item.id, yes); s.stop.signal.addEventListener('abort', () => no(s.stop.signal.reason), { once: true });
       push(c, item); toAll();
@@ -300,6 +304,7 @@ function answer(c, { id, allow, always, answers, note }) {
   if (!r || i < 0) throw Object.assign(new Error('Nothing is waiting for that any more.'), { code: 409 });
   if (s.own) {
     s.asks.delete(id); c.items[i].state = allow ? 'yes' : 'no';
+    const rule = allow === true && always === true && c.items[i].always?.[0]; if (rule && !ai.allow.includes(rule)) saveAi({ allow: [...ai.allow, rule] });
     toChat(c.id, { k: 'item', i, item: c.items[i] }); saveSoon(c); toAll();
     return r({ allow: allow === true, note: typeof note === 'string' ? note.trim() : '' });
   }
@@ -413,7 +418,16 @@ async function handle(req, res) {
     if (typeof b.local === 'string') { next.local = b.local.trim() && cleanUrl(b.local); if (next.local) await listModels({ url: next.local }); }
     if (b.api === false) next.api = null;
     if (typeof b.model === 'string') next.model = b.model;
+    if (typeof b.askAgain === 'string') next.allow = ai.allow.filter((r) => !r.startsWith(`${b.askAgain}: `));
+    if (typeof b.removeServer === 'string') { const { [b.removeServer]: gone, ...servers } = ai.servers; next.servers = servers; next.allow = ai.allow.filter((r) => !r.startsWith(`${b.removeServer}: `)); mcp.close(b.removeServer); }
     saveAi(next);
+    return json(res, 200, await aiStatus());
+  }
+  if (url.pathname === '/api/ai/server' && post) {
+    const b = await body(req), add = readServers(b.name, String(b.config || ''));
+    for (const [name, conf] of add) await mcp.check(name, conf); // so a mistake shows up now
+    // a server that is replaced has to earn its "always allow" again
+    saveAi({ servers: { ...ai.servers, ...Object.fromEntries(add) }, allow: ai.allow.filter((r) => !add.some(([n]) => r.startsWith(`${n}: `))) });
     return json(res, 200, await aiStatus());
   }
   if (url.pathname === '/api/ai/key' && post) {
@@ -491,6 +505,7 @@ server.listen(PORT, '127.0.0.1', () => console.log(`Housecall chats on port ${PO
 function quit() {
   for (const c of chats.values()) if (saveTimers.has(c.id)) saveNow(c);
   for (const id of [...live.keys()]) stopProc(id);
+  mcp.closeAll();
   setTimeout(() => process.exit(0), 300);
 }
 process.on('SIGINT', quit); process.on('SIGTERM', quit);

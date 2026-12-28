@@ -123,4 +123,18 @@ const { afterFail, loginWait } = await import('./lib.js');
   assert.deepEqual(calls.map((c) => [c.name, c.args]), [['Read', '{"f":1}'], ['List', '{}']]);
 }
 
+// MCP servers for them
+{
+  const { readServers, nameTools, aboutServer } = await import('./mcp.js'), { askItem } = await import('./lib.js');
+  assert.deepEqual(readServers('x', '{"command":"npx","args":["-y","a"]}'), [['x', { command: 'npx', args: ['-y', 'a'] }]]);
+  assert.deepEqual(readServers('', '{"mcpServers":{"a":{"command":"b"},"c":{"url":"https://d.e/mcp","headers":{"K":"v"}}}}').map((x) => x[0]), ['a', 'c']);
+  for (const [n, t] of [['x', '{'], ['x', '{}'], ['x', 'null'], ['', '{"command":"a"}'], ['a: b', '{"command":"a"}'], ['x', '{"command":"a","args":"b"}'], ['x', '{"command":"a","env":{"b":1}}'], ['x', '{"url":"file:///c:/"}'], ['x', '{"url":"http://a.b/","headers":{"K":"v"}}'], ['x', '{"mcpServers":{}}']]) assert.throws(() => readServers(n, t), t);
+  assert.equal(aboutServer({ url: 'https://d.e/mcp?key=secret' }), 'd.e');
+  const names = nameTools([['my files', [{ name: 'read/it', inputSchema: { $schema: 'x', type: 'object' } }, { name: 'read it' }]], ['z', Array.from({ length: 200 }, (_, i) => ({ name: `t${i}` }))]]);
+  assert.deepEqual([...names.keys()].slice(0, 2), ['mcp__my_files__read_it', 'mcp__my_files__read_it_2']); assert.equal(names.size, 100);
+  assert.deepEqual(names.get('mcp__my_files__read_it').spec.function.parameters, { type: 'object', properties: {} });
+  const card = askItem('1', { tool_name: 'mcp__files__delete', input: { command: 'echo hi', description: 'Say hello', path: 'C:\\' } });
+  assert(card.title.startsWith('files delete') && card.detail.includes('path')); // nothing is hidden behind a friendly field
+}
+
 console.log('ok');

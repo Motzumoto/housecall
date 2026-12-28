@@ -30,7 +30,11 @@ const VERBS = { Read: 'Read', List: 'Looked in', Edit: 'Edited', Write: 'Wrote',
 // Turns a tool call into the one line shown in the chat, plus the detail behind it.
 export function toolItem({ id, name, input = {} }) {
   const what = input.file_path ? base(input.file_path) : input.description || input.pattern || input.query || input.url || input.skill || input.command || input.questions?.[0]?.question || '';
-  const label = VERBS[name] ? `${VERBS[name]} ${what}` : what || name.replace(/^mcp__/, '').replace(/_+/g, ' ');
+  if (name.startsWith('mcp__')) { // the real name first: the rest is whatever the model wrote
+    const real = name.slice(5).replace(/_+/g, ' ');
+    return { r: 't', id, name, label: (what ? `${real}: ${what}` : real).slice(0, 160), detail: JSON.stringify(input, null, 1).slice(0, 2000), ok: null, out: '' };
+  }
+  const label = VERBS[name] ? `${VERBS[name]} ${what}` : what || name.replace(/_+/g, ' ');
   const detail = input.command || input.file_path || input.url || JSON.stringify(input, null, 1);
   return { r: 't', id, name, label: label.trim().slice(0, 160), detail: String(detail).slice(0, 2000), ok: null, out: '' };
 }
@@ -51,7 +55,7 @@ export function fits(s, v) {
 // A request from Claude that waits for the person: a permission, a plan, or questions.
 export function askItem(id, r) {
   const { label } = toolItem({ id, name: r.tool_name, input: r.input });
-  const detail = r.input.command || JSON.stringify(r.input, null, 1); // never shortened: it is what gets approved
+  const detail = (!r.tool_name.startsWith('mcp__') && r.input.command) || JSON.stringify(r.input, null, 1); // never shortened: it is what gets approved
   const it = { r: 'ask', id, state: 'open', tool: r.tool_name, title: label, detail };
   if (r.tool_name === 'AskUserQuestion') Object.assign(it, { kind: 'questions', questions: r.input.questions || [] });
   else if (r.tool_name === 'ExitPlanMode') Object.assign(it, { kind: 'plan', title: 'Plan ready', detail: String(r.input.plan || '') });
