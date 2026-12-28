@@ -134,6 +134,7 @@ const { afterFail, loginWait } = await import('./lib.js');
   assert.equal(hideKeys('GET https://a.b/?k=s%2Fcret', { url: 'https://a.b/?k=s%2Fcret' }), 'GET https://a.b/?k=[hidden]');
   const conf = { args: ['-y', 'pkg', '--token', 'abc.def', '--root', 'C:\\work', 'postgres://me:hunter22@db/x'], env: { DEBUG: 'true', API_KEY: 'k-9999' } }, line = 'pkg abc.def C:\\work hunter22 true k-9999';
   assert.equal(hideKeys(line, conf), 'pkg [hidden] [hidden] [hidden] [hidden] [hidden]'); assert.equal(hideKeys(line, conf, false), 'pkg [hidden] C:\\work [hidden] true [hidden]');
+  assert.equal(hideKeys('ghp.12 C:\\data zz.99 p@ss', { args: ['run', '-e', 'GITHUB_TOKEN=ghp.12', '-e', 'ROOT=C:\\data', '-H', 'Authorization: Bearer zz.99', 'postgres://me:p%40ss@db/x'] }, false), '[hidden] C:\\data [hidden] [hidden]');
   const names = nameTools([['my files', [{ name: 'read/it', inputSchema: { $schema: 'x', type: 'object' } }, { name: 'read it' }]], ['z', Array.from({ length: 200 }, (_, i) => ({ name: `t${i}` }))]]);
   assert.deepEqual([...names.keys()].slice(0, 2), ['mcp__my_files__read_it', 'mcp__my_files__read_it_2']); assert.equal(names.size, 100);
   assert.deepEqual(names.get('mcp__my_files__read_it').spec.function.parameters, { type: 'object', properties: {} });

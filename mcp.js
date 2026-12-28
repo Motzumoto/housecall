@@ -33,17 +33,20 @@ export function readServers(name, raw) {
 export const aboutServer = (s) => (s.url ? new URL(s.url).host : path.basename(s.command));
 
 /** Takes a server's own keys out of what it said, since that ends up on the page and in the chat.
- * Error messages lose every setting. Tool results only lose what is clearly a key, since the model needs paths and plain words. */
+ * Error messages lose every setting. Tool results only lose what is clearly a key, since the model needs paths and plain words.
+ * A backup, not a wall: whoever sees the page can already open the file these are kept in. */
 export function hideKeys(said, s, all = true) {
-  const args = s.args || [], secret = /key|token|secret|pass|auth|credential/i, found = [];
-  const address = (t) => { try { const u = new URL(t); found.push(u.username, u.password, ...u.searchParams.values(), ...u.search.slice(1).split('&').map((x) => x.slice(x.indexOf('=') + 1)), ...u.pathname.split('/').filter((x) => x.length >= 20)); } catch { /* not an address */ } };
+  const args = s.args || [], secret = /key|token|secret|pass|pwd|\bpat\b|_pat\b|auth|cookie|session|dsn|credential/i, found = [];
+  const address = (t) => { try { const u = new URL(t); found.push(u.username, u.password, ...u.searchParams.values(), ...u.search.slice(1).split('&').map((x) => x.slice(x.indexOf('=') + 1)), ...u.pathname.split('/').filter((x) => x.length >= 20)); for (const x of [u.username, u.password]) found.push(decodeURIComponent(x)); } catch { /* not an address */ } };
   for (const v of Object.values(s.headers || {})) found.push(v, ...v.split(/\s+/));
   for (const [k, v] of Object.entries(s.env || {})) { if (all || secret.test(k)) found.push(v); address(v); }
   if (s.url) address(s.url);
   args.forEach((a, i) => {
     const flag = /^--?([\w-]+)(?:=(.*))?$/s.exec(a), before = /^--?([\w-]+)$/.exec(args[i - 1] || '');
     if (flag) { if (flag[2] && (all || secret.test(flag[1]))) found.push(flag[2]); address(flag[2]); return; }
-    if ((before && (secret.test(before[1]) || (all && before[1] !== 'y' && before[1] !== 'yes'))) || /^[^\s\\/@.]{16,}$/.test(a)) found.push(a);
+    if ((before && (secret.test(before[1]) || (all && before[1] !== 'y' && before[1] !== 'yes'))) || /^[^\s\\/@.]{12,}$/.test(a)) found.push(a);
+    const pair = /^([\w-]+)(?:=|:\s*)(.+)$/s.exec(a); // docker's -e NAME=value, and headers
+    if (pair && !/^https?$/.test(pair[1]) && (all || secret.test(pair[1]))) found.push(pair[2], ...pair[2].split(/\s+/));
     address(a);
   });
   return [...new Set(found)].filter((k) => k && k.length >= 4).sort((a, b) => b.length - a.length).reduce((t, k) => t.replaceAll(k, '[hidden]').replaceAll(encodeURIComponent(k), '[hidden]'), said);

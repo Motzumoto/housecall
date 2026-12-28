@@ -2,7 +2,7 @@
 
 - Paste the JSON from a server's instructions under **Settings > MCP servers**. Programs on your PC and web servers both work.
 - Each use asks you first and shows exactly what is sent. You can allow a single tool for good, and undo that later.
-- Keys in a server's settings stay on the PC. They are never shown on the page again.
+- Keys in a server's settings are kept on the PC and only used to start or reach that server.
 - Small models do better with only a few tools.
 
 The install steps now cover setting up without Claude Code. New in 1.2, if you missed it: [choose what answers your chats](https://github.com/Motzumoto/housecall/releases/tag/v1.2.0).
