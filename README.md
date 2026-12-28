@@ -2,7 +2,7 @@
 
 # Housecall
 
-Your Windows PC on your phone. Start and answer Claude Code chats, look after the sessions already running in your terminals, open your files, and see and control the screen. It runs on your own PC and opens in the browser, with no Housecall account and no server in between.
+Your Windows PC on your phone. Chat with Claude Code, models on your own PC or a service you have a key for, look after the sessions already running in your terminals, open your files, and see and control the screen. It runs on your own PC and opens in the browser, with no Housecall account and no server in between.
 
 **[Download for Windows](https://github.com/Motzumoto/housecall/releases/latest)** · [Install](#install) · [Away from home](#away-from-home) · [Safety](#safety)
 
@@ -15,7 +15,7 @@ The house is the chat list. Each window is a chat: **lit** while Claude works, *
 
 | Chats | Files | Settings |
 |---|---|---|
-| ![A finished chat with a table and a link to a file](docs/chat.png) | ![Browsing a folder on the PC](docs/files.png) | ![Claude Code settings with a search box](docs/settings.png) |
+| ![A finished chat with a table and a link to a file](docs/chat.png) | ![Browsing a folder on the PC](docs/files.png) | ![Choosing Claude Code, models on this PC, an API key or no AI](docs/setup.png) |
 
 **Pick what answers your chats**
 - The first time you sign in, choose Claude Code, models on your own PC, a service with an API key, or no AI at all. Pick more than one if you like, and change it later in Settings.
