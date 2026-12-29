@@ -75,7 +75,7 @@ footer a { color: inherit; }
 .row.on .lamp { background: var(--lamp); }
 .row b { display: block; font-weight: 500; font-size: .93rem; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row small { color: var(--soft); font-size: .78rem; line-height: 1.3; display: block; }
-.row.on small { color: var(--lamp); }
+.row.on small { color: var(--lamp); } :is(#list, .recent) .row small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .icon { width: 44px; height: 44px; display: grid; place-items: center; color: var(--soft); flex: none; }
 .icon:hover { color: var(--text); }
 .icon svg { width: 20px; height: 20px; }
@@ -103,8 +103,8 @@ header { display: flex; align-items: center; gap: 8px; min-height: 60px; padding
 #team { display: flex; align-items: center; gap: 8px; padding: 0 20px; border-bottom: 1px solid var(--line); }
 #board { flex: 1; min-width: 0; min-height: 48px; display: flex; align-items: center; gap: 12px; text-align: left; color: var(--soft); font-size: .9rem; } #board svg { width: 18px; height: 18px; flex: none; } #board:hover { color: var(--text); }
 #team-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #team.on #team-text { color: var(--lamp); } #team.ask #team-text { color: var(--dusk); }
-#team-lamps { display: flex; gap: 5px; } #team-lamps i { width: 9px; height: 13px; border-radius: 1px; background: var(--idle); transition: background-color .7s; } #team-lamps .on { background: var(--lamp); } #team-lamps .ask { background: var(--dusk); } #team-lamps .bad { background: var(--bad); } #team-lamps .here { outline: 2px solid var(--dusk); outline-offset: 2px; }
-#to-lead { min-height: 36px; padding: 0 11px; font-size: .86rem; white-space: nowrap; }
+#team-lamps { display: flex; flex-wrap: wrap; flex: none; gap: 5px; max-width: 98px; } #team-lamps:empty { display: none; } .carry-on { margin: 14px 0; } #team-lamps i { width: 9px; height: 13px; border-radius: 1px; background: var(--idle); transition: background-color .7s; } #team-lamps .on { background: var(--lamp); } #team-lamps .ask { background: var(--dusk); } #team-lamps .bad { background: var(--bad); } #team-lamps .here { outline: 2px solid var(--dusk); outline-offset: 2px; }
+#to-lead { display: flex; align-items: center; gap: 3px; flex: none; min-height: 36px; padding: 0 12px 0 7px; font-size: .86rem; white-space: nowrap; }
 .team { margin: 0 -10px; } .team .row .icon { display: grid; opacity: 1; } .team .row.over .icon { visibility: hidden; } .team .row .icon svg { fill: currentColor; } .team .row .open { min-height: 58px; } .team .row b, .team .row small { white-space: normal; overflow-wrap: anywhere; } .team .row.bad .lamp { background: var(--bad); } .team .row.over small { color: var(--soft); }
 .me b { display: block; font-size: .82rem; font-weight: 600; color: var(--dusk); }
 
@@ -156,6 +156,9 @@ pre { overflow-x: auto; padding: 12px 13px; } pre code { white-space: pre; overf
 
 .found { animation: found 2.4s ease-out; }
 @keyframes found { 0%, 40% { background-color: #3b2a14; box-shadow: 0 0 0 7px #3b2a14; } }
+
+#to-lead svg { width: 17px; height: 17px; }
+.seen { display: block; margin: 2px 0 12px 14px; max-width: calc(100% - 14px); } .seen .peek { max-height: 300px; margin: 0; background: var(--wall-2); }
 
 /* composer */
 #compose { position: relative; }

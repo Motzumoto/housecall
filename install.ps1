@@ -46,6 +46,8 @@ Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "$to\*" }
 Get-NetFirewallRule -Group 'Housecall' -ErrorAction Ignore | Remove-NetFirewallRule
 Start-Sleep -Milliseconds 700
 if ($Remove) {
+  # chats that would otherwise go on by themselves
+  Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.ExecutablePath -like '*\Housecall\keeper\*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction Ignore }
   foreach ($n in $names) { if (Get-Service $n -ErrorAction Ignore) { Invoke-Tool sc.exe delete $n | Out-Null } }
   if (Test-Path $to) { Remove-Item -LiteralPath $to -Recurse -Force }
   "Housecall is off this PC. Its password is still in $data and your chats in %LOCALAPPDATA%\Housecall. Delete those folders if you don't want them."
@@ -60,7 +62,7 @@ foreach ($d in "$to\web\public", "$to\web\node_modules", "$to\node_modules") { i
 Copy-Item "$from\public" "$to\web\public" -Recurse
 Copy-Item "$from\node_modules" "$to\node_modules" -Recurse # shared by both halves
 Copy-Item "$from\front.js", "$from\rtc.js", "$from\cert.js", "$from\lib.js", "$from\package.json" "$to\web" -Force
-Copy-Item "$from\server.js", "$from\ai.js", "$from\mcp.js", "$from\push.js", "$from\apps.js", "$from\agents.js", "$from\settings.js", "$from\lib.js", "$from\claude-settings-schema.json", "$from\package.json" "$to\chats" -Force
+Copy-Item "$from\server.js", "$from\ai.js", "$from\mcp.js", "$from\keeper.js", "$from\push.js", "$from\apps.js", "$from\agents.js", "$from\settings.js", "$from\lib.js", "$from\claude-settings-schema.json", "$from\package.json" "$to\chats" -Force
 
 Get-ChildItem $to -Recurse -File | Unblock-File
 

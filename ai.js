@@ -134,7 +134,7 @@ async function use(name, a, target, cwd, signal) {
 
 const plain = new Set(); // models that turned out to have no tool support
 async function ask(conf, model, messages, signal, onText, extra) {
-  const who = `${conf.url} ${model}`, tools = !plain.has(who);
+  const who = `${conf.url} ${model}`, tools = extra && !plain.has(who);
   let r;
   // shortcut: fetch gives up when nothing arrives for 5 minutes. Use node:http if a slow PC needs longer to load a model.
   try { r = await fetch(`${conf.url}/chat/completions`, { method: 'POST', headers: headers(conf), signal, body: JSON.stringify({ model, messages, stream: true, ...(tools && { tools: [...TOOLS, ...extra] }) }) }); } catch (e) { if (signal.aborted) throw e; throw new Error(conf.key ? `Can't reach ${place(conf)}.` : `Nothing answered at ${place(conf)}. Is your model server running?`); }
@@ -156,6 +156,9 @@ async function ask(conf, model, messages, signal, onText, extra) {
   take(buf.trim());
   return { said, calls };
 }
+
+/** One short answer, without tools or history. */
+export const askOnce = async (conf, model, system, text) => (await ask(conf, model, [{ role: 'system', content: system }, { role: 'user', content: text }], AbortSignal.timeout(120_000), () => {}, null)).said;
 
 /** Answers the last message of a chat. `on` is how server.js shows and saves what happens. */
 export async function reply(c, conf, s, on) {

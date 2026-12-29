@@ -49,7 +49,7 @@ const ago = (t) => {
 };
 const plural = (n, t) => `${n} ${t}${n === 1 ? '' : 's'}`, atWork = (on, all) => (on === all ? `${plural(all, 'helper')} working` : `${on} of ${all} helpers working`);
 const helping = (c) => c.helpers?.[0] || 0, lit = (c) => c.busy || helping(c) > 0;
-const stateOf = (c) => (c.asking ? 'Needs your answer' : helping(c) ? atWork(...c.helpers) : c.busy ? 'Working now' : c.status === 'shell' ? 'Waiting on background work' : c.agent ? `Idle, ${ago(c.updated).toLowerCase()}` : ago(c.updated));
+const stateOf = (c) => (c.asking ? 'Needs your answer' : helping(c) ? atWork(...c.helpers) : c.busy ? c.line || 'Working now' : c.status === 'shell' ? 'Waiting on background work' : c.agent ? `Idle, ${ago(c.updated).toLowerCase()}` : c.line ? `${ago(c.updated)} · ${c.line}` : ago(c.updated));
 const askingFirst = (list) => [...list].sort((a, b) => Boolean(b.asking) - Boolean(a.asking));
 function chatRow(c, here, hit) {
   const row = el('div', `row${c.asking ? ' ask' : lit(c) ? ' on' : ''}${c.id === here ? ' here' : ''}`), open = button('open', '', () => go(c.id, false, hit?.at));
@@ -101,7 +101,10 @@ function fillStep(d, it) {
   d.className = state;
   const sum = el('summary', '', el('span', '', it.label)), word = { run: 'Working', 'wait-you': 'Needs you', cut: 'Not finished', bad: "Didn't work", done: '' }[state];
   if (word) sum.append(el('em', '', word));
-  d.replaceChildren(sum, el('pre', '', detail(it), it.out ? el('code', '', `${it.diff ? '' : '\n'}\n${it.out}`) : null));
+  d.replaceChildren(sum, el('pre', '', detail(it), it.out ? el('code', '', `${it.diff ? '' : '\n'}\n${it.out}`) : null), ...Array.from({ length: it.pics || 0 }, (_, i) => {
+    const picture = () => { const p = el('img', 'peek'); p.alt = it.pics > 1 ? `Picture ${i + 1} of ${it.pics}, ${it.label}` : it.label; p.loading = 'lazy'; p.src = `/api/picture?chat=${encodeURIComponent(chat.id)}&step=${encodeURIComponent(it.id)}&n=${i}`; p.onerror = () => p.replaceWith(el('p', 'none', 'This picture is no longer kept.')); return p; };
+    const b = button('seen', '', () => sheet(it.label, picture())); b.append(picture()); return b;
+  }));
 }
 async function reply(it, data, card) {
   for (const b of card.querySelectorAll('button')) b.disabled = true;
@@ -206,13 +209,14 @@ function drawAll() {
 function settle() {
   const busy = Boolean(chat?.busy), last = chat?.items.at(-1);
   $('log').querySelector('.live')?.classList.remove('live');
-  clearTail();
+  clearTail(); $('log').querySelector('.carry-on')?.remove();
+  if (last?.cut && !busy && !chat.helper) $('log').append(el('div', 'carry-on', button('main', 'Carry on', async (e) => { e.target.disabled = true; try { await api('/api/send', 'POST', { chat: chat.id, text: 'You were cut off. Check what was finished, then carry on where you left off.' }); } catch (x) { toast(x.message, true); e.target.disabled = false; } })));
   if (chat?.agent && chat.asking) $('log').append(el('div', 'request ask-agent', el('h3', '', 'This session needs your answer'), el('p', '', 'It is showing a question or a permission prompt in its terminal.'), el('div', 'actions', button('main', 'Open the terminal', terminalSheet))));
   else if (chat?.helper && chat.asking) $('log').append(el('div', 'request ask-agent', el('h3', '', 'This helper needs your answer'), el('p', '', 'Its question is in the chat of the lead.'), el('div', 'actions', button('main', 'Go and answer', () => go(chat.lead)))));
   else if (busy && last?.r === 'a' && last.t) nodes.at(-1)?.classList.add('live');
   else if (busy && !(last?.r === 'ask' && last.state === 'open')) $('log').append(el('p', 'wait', el('i'), last?.r === 't' ? 'Working on it' : 'Thinking'));
   $('title').textContent = chat?.title || 'New chat';
-  $('text').placeholder = chat?.agent ? 'Message this session' : chat?.helper ? 'Message this helper' : chat?.team?.length ? 'Message the lead' : 'Ask for something on the PC';
+  $('text').placeholder = chat?.agent ? 'Message this session' : chat?.helper ? 'Message this helper' : chat?.team?.length || chat?.swarm ? 'Message the lead' : 'Ask for something on the PC';
   document.title = chat?.title ? `${chat.title} · Housecall` : 'Housecall';
   if (chat && !chat.agent) for (const k of ['model', 'effort', 'mode', 'cwd']) if (chat[k]) opts[k] = chat[k];
   drawOptions(); goButton(); drawTeam();
@@ -229,10 +233,11 @@ const spent = (n) => (n < 1000 ? `${n}` : n < 1e6 ? `${Math.round(n / 1000)}k` :
 const doing = (h) => (h.asking ? 'Needs your answer' : { busy: h.now || 'Working', done: 'Finished', failed: "Didn't finish", stopped: 'Stopped' }[h.state]);
 function drawTeam() {
   const t = chat?.team || [], on = t.filter((h) => h.state === 'busy').length, ask = t.find((h) => h.asking);
-  $('team').hidden = !t.length; $('to-lead').hidden = !chat?.helper; if (!t.length) return board?.();
+  const planning = !t.length && chat?.swarm && chat.busy;
+  $('team').hidden = !t.length && !planning; $('to-lead').hidden = !chat?.helper; if ($('team').hidden) return board?.();
   $('team-lamps').replaceChildren(...t.slice(-14).map((h) => el('i', `${lampOf(h)}${chat.id.endsWith(`:${h.id}`) ? ' here' : ''}`)));
-  $('team-text').textContent = ask ? `${ask.name} needs you` : on ? atWork(on, t.length) : `${plural(t.length, 'helper')}, none working`;
-  $('team').className = ask ? 'ask' : on ? 'on' : ''; board?.();
+  $('team-text').textContent = planning ? 'The lead is planning' : ask ? `${ask.name} needs you` : on ? (chat.helper ? `${on} of ${t.length} working` : atWork(on, t.length)) : chat.helper ? 'None working' : `${plural(t.length, 'helper')}, none working`;
+  $('team').className = ask ? 'ask' : on || planning ? 'on' : ''; board?.();
 }
 $('to-lead').onclick = () => go(chat.lead);
 const stopHelper = async (lead, h) => { if (await confirmBox(`Stop ${h.name}? What it already changed stays.`, 'Stop it')) try { await api(`/api/chats/${lead}/helpers`, 'POST', { id: h.id, stop: true }); } catch (e) { toast(e.message, true); } };
@@ -249,9 +254,9 @@ $('board').onclick = () => {
   };
   const draw = () => {
     const t = chat?.team || [], on = t.filter((h) => h.state === 'busy').length, boss = chats.find((c) => c.id === lead);
-    about.textContent = `${on ? atWork(on, t.length) : 'No helper is working'}. ${spent(t.reduce((n, h) => n + h.tokens, 0))} tokens in the helpers so far.`;
+    about.textContent = !t.length ? 'No helpers yet. The lead reads up first, then starts them.' : `${on ? atWork(on, t.length) : 'No helper is working'}. ${spent(t.reduce((n, h) => n + h.tokens, 0))} tokens in the helpers so far.`;
     const top = row('lead', 'The lead', () => go(lead)); top.r.className = `row${boss?.busy ? ' on' : ''}`; top.say.textContent = boss?.busy ? 'Working now' : on ? 'Waiting for the helpers' : 'Ready for a message';
-    for (const h of t) { const x = row(h.id, h.name, () => go(`h:${lead}:${h.id}`), () => stopHelper(lead, h)); x.r.className = `row ${lampOf(h)}`; x.r.classList.toggle('over', h.state !== 'busy'); const s = `${doing(h)} · ${lasted(h)} · ${spent(h.tokens)} tokens`; if (x.say.textContent !== s) x.say.textContent = s; }
+    for (const h of t) { const x = row(h.id, h.name, () => go(`h:${lead}:${h.id}`), () => stopHelper(lead, h)); x.r.className = `row ${lampOf(h)}`; x.r.classList.toggle('over', h.state !== 'busy'); const s = `${h.model ? `${modelName(h.model)} · ` : ''}${doing(h)} · ${lasted(h)} · ${spent(h.tokens)} tokens`; if (x.say.textContent !== s) x.say.textContent = s; }
     all.hidden = !on && !boss?.busy;
   };
   const tick = setInterval(draw, 10_000); box.d.addEventListener('close', () => { board = null; clearInterval(tick); });
@@ -259,7 +264,7 @@ $('board').onclick = () => {
 };
 $('new-swarm').onclick = () => {
   menu(false);
-  const o = { ...fresh(), model: kindOf(ai.model) === 'claude' ? ai.model : 'default', size: 3, helper: 'default' }, part = (t, about, ...kids) => el('section', '', el('h3', '', t), about ? el('p', '', about) : null, ...kids);
+  const o = { ...fresh(), model: kindOf(ai.model) === 'claude' ? ai.model : 'default', size: 'auto', helper: 'match' }, part = (t, about, ...kids) => el('section', '', el('h3', '', t), about ? el('p', '', about) : null, ...kids);
   const job = el('textarea', 'field'), err = el('p', 'error'), where = el('p', 'path', home || 'Your home folder'); job.rows = 5; job.placeholder = 'What should they get done?'; job.setAttribute('aria-label', 'The job'); err.setAttribute('role', 'alert');
   try { job.value = localStorage.getItem('draft:swarm') || ''; } catch { /* private mode */ } job.oninput = () => store('draft:swarm', job.value);
   const go1 = button('main', 'Start the swarm', async () => {
@@ -268,9 +273,9 @@ $('new-swarm').onclick = () => {
     try { const { id } = await api('/api/send', 'POST', { text: job.value, model: o.model, effort: o.effort, mode: o.mode, cwd: o.cwd, swarm: { size: o.size, model: o.helper } }); store('draft:swarm', ''); box.close(); go(id); } catch (e) { err.textContent = e.message; }
     go1.disabled = false;
   });
-  const pickModel = (k) => { const f = modelList(o[k], async (v) => { o[k] = v; }, 'claude'); f.setAttribute('aria-label', k === 'model' ? 'Model of the lead' : 'Model of the helpers'); if (k === 'helper') f.querySelector('option').textContent = 'Same as the lead'; return f; };
-  const box = sheet('New swarm', part('The job', 'A lead splits it into parts, starts a helper for each and checks their work.', job), part('Helpers at once', 'Each one uses your Claude usage like a chat of its own.', choices('Helpers at once', [2, 3, 4, 6, 8].map((n) => [n, String(n)]), o.size, (v) => { o.size = v; }, 5)),
-    part('Lead', '', pickModel('model')), part('Helpers', '', pickModel('helper')), part('Folder they work in', '', where, button('quiet', 'Choose a folder', () => browse({ start: o.cwd || home, pick: (p) => { o.cwd = p; where.textContent = p; } }))),
+  const pickModel = (k) => { const f = modelList(o[k], async (v) => { o[k] = v; }, 'claude'); f.setAttribute('aria-label', k === 'model' ? 'Model of the lead' : 'Model of the helpers'); if (k === 'helper') { f.querySelector('option').textContent = 'Same as the lead'; const m = el('option', '', 'Matched to each part'); m.value = 'match'; f.prepend(m); f.value = o[k]; } return f; };
+  const box = sheet('New swarm', part('The job', 'A lead splits it into parts, starts a helper for each and checks their work.', job), part('Helpers at once', 'On Auto, the lead sizes the team to the job, up to 8. Each helper uses your Claude usage like a chat of its own.', choices('Helpers at once', ['auto', 2, 3, 4, 6, 8].map((n) => [n, n === 'auto' ? 'Auto' : String(n)]), o.size, (v) => { o.size = v; }, 3)),
+    part('Lead', '', pickModel('model')), part('Helpers', 'Matched: easy parts go to Haiku, everyday ones to Sonnet, hard ones to Opus.', pickModel('helper')), part('Folder they work in', '', where, button('quiet', 'Choose a folder', () => browse({ start: o.cwd || home, pick: (p) => { o.cwd = p; where.textContent = p; } }))),
     part('Permission', '', choices('Permission', MODES.filter((m) => m[0] !== 'plan'), o.mode, async (v) => { if (v === 'bypassPermissions' && !await confirmBox('Let the lead and every helper do anything on the PC without asking or being checked?', 'Never ask')) return false; o.mode = v; }, 1)), err, el('div', 'actions', go1));
   if (!touch.matches) job.focus();
 };
@@ -503,7 +508,10 @@ $('options').onclick = () => {
   parts.push(folder, part('Permission', choices('Permission', own ? OWN_MODES : MODES, opts.mode, (v) => put('mode', v), 1)));
   if (chat) {
     const name = el('input', 'field'); name.value = chat.title; name.maxLength = 70; name.setAttribute('aria-label', 'Chat name');
-    parts.unshift(part('Name', el('div', 'inline', name, button('quiet', 'Rename', async () => { try { await api(`/api/chats/${chat.id}/options`, 'POST', { title: name.value }); toast('Renamed'); } catch (e) { toast(e.message, true); } }))));
+    const own = async (b, done) => { try { await api(`/api/chats/${chat.id}/options`, 'POST', b); toast(done); box.close(); } catch (e) { toast(e.message, true); } };
+    const section = part('Name', el('div', 'inline', name, button('quiet', 'Rename', () => own({ title: name.value }, 'Renamed. This name stays.'))));
+    if (ai.naming) { section.append(el('p', '', chat.named ? 'You named this one, so it stays.' : 'It names itself after what it works on. Type your own to keep it.')); if (chat.named) section.append(button('quiet', 'Let it name itself', () => own({ selfName: true }, 'It picks a name in a moment.'))); }
+    parts.unshift(section);
     parts.push(el('section', '', button('danger', 'Delete chat', async () => { if (await askDelete(chat)) box.close(); })));
   }
   const box = sheet(chat ? 'This chat' : 'New chat', ...parts);

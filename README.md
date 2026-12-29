@@ -25,16 +25,17 @@ The house is the chat list. Each window is a chat: **lit** while Claude works, *
 - With no AI, Housecall is just your screen and files.
 
 **Claude Code chats**
-- Chats run on the PC, so they keep going when you close the page.
-- Approve or refuse steps, answer questions and review plans from the phone. File changes show line by line what goes and what comes.
+- Chats run on the PC, so they keep going when you close the page, and also when Housecall itself is updated or restarted. Shutting down or signing out of Windows does end them. **Carry on** picks one up again.
+- Approve or refuse steps, answer questions and review plans from the phone. File changes show line by line what goes and what comes, and a step that looked at a picture shows that picture.
 - Send another message while Claude works. It reads it at its next step.
 - Pick the model, effort, permission mode and folder for each chat.
 - Attach photos and files up to 2 GB. Tap a path in a reply to read that file.
+- Chats name themselves after what they are working on, and the list says where each one is. Type a name to keep your own, or turn it off in Settings.
 - Search everything said in your chats. Each chat keeps its own unsent draft.
 
 **Swarms**
 - Give one job to several Claude helpers at once. A lead splits it up, starts them and checks their work.
-- You pick how many may work at the same time, from 2 to 8, and Housecall holds the lead to it. The helpers can use a smaller model than the lead.
+- On Auto, the lead sizes the team to the job and matches the model to each part: easy ones go to Haiku, everyday ones to Sonnet, hard ones to Opus. Or pick the number, from 2 to 8, and one model yourself. Housecall holds the lead to the number.
 - Each helper is a small window above the chat, lit while it works and blue when it needs you. Open one to follow its steps, send it a message or stop it.
 - One button stops the lead and every helper. What they already changed stays.
 - Every helper uses your Claude usage like a chat of its own.
@@ -133,6 +134,7 @@ The screen has been tested on an AMD RX 5700 XT. It uses Windows' own encoder in
 | `front.js`, `rtc.js`, `cert.js` | service `HousecallWeb`, its own account with no special rights | Password, page, https, video and sound to the phone |
 | `host/` (Rust) | service `HousecallScreen`, the system account | Captures and encodes the monitors, takes input |
 | `server.js` | scheduled task `Housecall chats`, as you | Chats, files, Claude Code settings. `ai.js` runs the chats that don't use Claude Code, `mcp.js` their MCP servers |
+| `keeper.js` | one small process per Claude Code chat, as you | Keeps that chat's Claude running while `server.js` is away, from its own copy in `%LOCALAPPDATA%\Housecall\keeper` |
 | `public/` | your phone | The page, in plain JavaScript with no build step |
 
 To build it yourself, with Node 24 and Rust:

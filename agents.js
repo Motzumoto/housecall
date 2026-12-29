@@ -27,7 +27,7 @@ export function listAgents() {
 }
 const find = (id) => { const a = listAgents().find((x) => x.id === id); if (!a) throw bad('That session has closed.', 404); return a; };
 
-function transcript(id) {
+export function transcript(id) {
   const sid = id.slice(2);
   if (!/^[0-9a-f-]{36}$/.test(sid)) return null;
   if (!files.has(sid)) for (const d of fs.readdirSync(path.join(HOME, 'projects'))) { const f = path.join(HOME, 'projects', d, `${sid}.jsonl`); if (fs.existsSync(f)) { files.set(sid, f); break; } }
@@ -35,7 +35,7 @@ function transcript(id) {
 }
 
 // A helper's transcript sits in a folder of the session that started it.
-function helperFile(session, helper) {
+export function helperFile(session, helper) {
   if (!/^[0-9a-f-]{36}$/.test(session) || !/^\w{1,60}$/.test(helper)) return null;
   for (const d of fs.readdirSync(path.join(HOME, 'projects'))) { const f = path.join(HOME, 'projects', d, session, 'subagents', `agent-${helper}.jsonl`); if (fs.existsSync(f)) return f; }
   return null;
@@ -66,7 +66,7 @@ function follow(find, put, said) {
       for (const x of readEntry(e, helper)) {
         if (x.r !== 'done') { add(x); continue; }
         const i = tools.get(x.id); if (i === undefined) continue;
-        Object.assign(items[i], { ok: x.ok, out: x.out }); tools.delete(x.id); if (started) put(i, items[i]);
+        const { r, id: step, ...result } = x; Object.assign(items[i], result); tools.delete(x.id); if (started) put(i, items[i]);
       }
     }
     if (cut && !started) items.unshift({ r: 'note', t: 'Showing the latest part of this session.' }), tools.forEach((v, k) => tools.set(k, v + 1));
@@ -74,6 +74,28 @@ function follow(find, put, said) {
   read(); mine(); started = true;
   const timer = setInterval(() => { try { read(); } catch (e) { console.error('transcript:', e.message); } }, 700);
   return { items, stop: () => clearInterval(timer), found: () => Boolean(file), tell: (t, r) => { said.push({ at: count, t, ...(r && { r }) }); mine(); } };
+}
+
+const PIECE = 4_000_000, LOOK_BACK = 600_000_000; // transcripts can be gigabytes, so they are searched from the end, up to here
+/** A picture a tool gave back, straight from the transcript: the one that was seen, even if the file has changed since. */
+export async function pictureOf(file, step, n) {
+  if (!file || !/^[\w-]{1,80}$/.test(step)) return null;
+  const f = await fs.promises.open(file), want = Buffer.from(`"tool_use_id":"${step}"`);
+  try {
+    const { size } = await f.stat(), read = async (from, to) => { const b = Buffer.alloc(to - from); let at = 0; for (let got = 1; got && at < b.length; at += got) got = (await f.read(b, at, b.length - at, from + at)).bytesRead; return b.subarray(0, at); };
+    for (let end = size; end > 0 && size - end < LOOK_BACK;) {
+      const from = Math.max(0, end - PIECE), hit = (await read(from, Math.min(size, end + want.length - 1))).lastIndexOf(want);
+      if (hit < 0) { end = from; continue; }
+      let a = from + hit, z = a; // the whole line around it
+      for (let i = -1; i < 0 && a > 0;) { const p = Math.max(0, a - PIECE); i = (await read(p, a)).lastIndexOf(10); a = i < 0 ? p : p + i + 1; }
+      for (let i = -1; i < 0 && z < size;) { const to = Math.min(size, z + PIECE); i = (await read(z, to)).indexOf(10); z = i < 0 ? to : z + i; }
+      let e = null; try { e = JSON.parse((await read(a, z)).toString('utf8')); } catch { /* still being written */ }
+      const blocks = Array.isArray(e?.message?.content) ? e.message.content : [], pics = [blocks.find((b) => b.type === 'tool_result' && b.tool_use_id === step)?.content].flat().filter((x) => x?.type === 'image' && x.source?.type === 'base64');
+      if (pics[n]) return { type: pics[n].source.media_type, data: Buffer.from(pics[n].source.data, 'base64') };
+      end = a;
+    }
+    return null;
+  } finally { await f.close(); }
 }
 
 /** The latest items of a session, read once. */

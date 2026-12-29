@@ -57,6 +57,14 @@ assert(!due({ from: 0, until: 90 }, 59) && due({ from: 0, until: 90 }, 61));
   assert.deepEqual([go(20_000, a), go(21_000), go(31_000), go(40_000)].flat(), [true]); // closed mid-work
 }
 const { httpCode } = await import('./lib.js');
+{ // pictures a tool gave back are found in a long transcript, from the end
+  const { resultOf } = await import('./lib.js'), { pictureOf } = await import('./agents.js'), fs = await import('node:fs'), os = await import('node:os'), dir = fs.mkdtempSync(`${os.tmpdir()}\\hc-pic-`), pic = (t) => ({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: Buffer.from(t).toString('base64') } });
+  assert.deepEqual(resultOf({ content: [{ type: 'text', text: 'hi' }, pic('a'), pic('b')] }), { ok: true, out: 'hi', pics: 2 }); assert.deepEqual(resultOf({ content: 'no', is_error: true }), { ok: false, out: 'no' });
+  const line = (id, ...content) => JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content }] } }), filler = JSON.stringify({ x: 'y'.repeat(5_000_000) }), file = `${dir}\\t.jsonl`;
+  fs.writeFileSync(file, [line('toolu_1', pic('first')), filler, line('toolu_2', { type: 'text', text: 'z'.repeat(6_000_000) }, pic('second'), pic('third')), filler, '{"note":"\\"tool_use_id\\":\\"toolu_1\\"","tool_use_id":"toolu_1"}', '{"half'].join('\n'));
+  const get = async (id, n = 0) => (await pictureOf(file, id, n))?.data.toString(); assert.deepEqual([await get('toolu_1'), await get('toolu_2'), await get('toolu_2', 1), await get('toolu_2', 2), await get('toolu_9'), await get('../x')], ['first', 'second', 'third', undefined, undefined, undefined]);
+  fs.rmSync(dir, { recursive: true, force: true });
+}
 { // file changes, shown as lines
   const { changeLines, around, askItem } = await import('./lib.js'), f = 'C:/a.js';
   assert.equal(changeLines({ file_path: f, old_string: 'a\nb\nc', new_string: 'a\nX\nY\nc' }), `${f}\n a\n-b\n+X\n+Y\n c`);
@@ -119,7 +127,31 @@ const { afterFail, loginWait } = await import('./lib.js');
   sys('task_started', { task_type: 'local_agent', description: 'Woken', run_id: '3' }); assert.deepEqual([team.length, team[0].name, team[0].state], [1, 'Docs check', 'busy']); // a message wakes the same helper
   sys('task_notification', { status: 'stopped', run_id: '3' }); assert.equal(team[0].state, 'stopped');
   assert(swarmNote({ size: 4, model: 'haiku' }).includes('more than 4') && swarmNote({ size: 4, model: 'haiku' }).includes('model "haiku"') && !swarmNote({ size: 4, model: 'default' }).includes('default'));
+  { const auto = swarmNote({ size: 8, auto: true, model: 'match' }); assert(auto.includes('how many helpers the job deserves') && auto.includes('"opus" for hard') && !auto.includes('model "match"') && !swarmNote({ size: 4, model: 'haiku' }).includes('how hard')); }
+  assert.equal(toolItem({ id: '1', name: 'Agent', input: { description: 'Docs', prompt: 'x', model: 'opus' } }).model, 'opus');
   const line = { type: 'user', isSidechain: true, message: { content: 'the brief' } }; assert.deepEqual([readEntry(line).length, readEntry(line, true)[0].t], [0, 'the brief']);
+}
+{ // a chat's claude goes on without Housecall, and nothing it said is missed or heard twice. node plays claude here
+  const { startKeeper, reach } = await import('./keeper.js'), fs = await import('node:fs'), os = await import('node:os'), dir = fs.mkdtempSync(`${os.tmpdir()}\\hc-keep-`), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const play = "let n = 0; setInterval(() => console.log(JSON.stringify({ n: ++n })), 60); process.stdin.on('data', (d) => { for (const l of String(d).trim().split('\\n')) { if (l.includes('bye')) { console.error('went home'); process.exit(3); } console.log(JSON.stringify({ heard: l, secret: process.env.HOUSECALL_KEEP || null })); } });";
+  const at = { pipe: `housecall-test-${process.pid}`, key: 'k'.repeat(64) }, got = []; let ended = null, last = 0;
+  const on = { line: (n, l) => { last = n; got.push([n, JSON.parse(l)]); }, gone: (why) => { ended = why; } }, until = async (f) => { for (let i = 0; i < 100 && !f(); i++) await sleep(50); assert(f(), String(f)); };
+  startKeeper(dir, { ...at, exe: process.execPath, args: ['-e', play], cwd: dir }, process.env);
+  const one = reach(at, 0, on, 100); one.say({ hi: 1 }); assert(await one.joined); await until(() => got.some((x) => x[1].heard === '{"hi":1}'));
+  assert.equal(got.find((x) => x[1].heard)[1].secret, null); // claude never sees the key to its own pipe
+  let refused = false; const wrong = reach({ ...at, key: 'x'.repeat(64) }, 0, { line: () => assert.fail('spoke to a stranger'), gone: () => { refused = true; } }, 1); await wrong.joined; await until(() => refused);
+  const mark = last; await sleep(400); ended = null; const two = reach(at, mark, on, 3); await two.joined; await until(() => ended === ''); // the first one is let go when a new Housecall connects
+  await until(() => got.at(-1)[0] > mark + 12); const after = got.slice(got.findLastIndex((x) => x[0] === mark + 1)).map((x) => x[0]); assert.deepEqual(after, after.map((_, i) => mark + 1 + i)); // in order, from exactly where it was
+  ended = null; two.ack(last); two.say({ bye: 1 }); await until(() => ended !== null); assert.equal(ended, 'went home');
+  await until(() => { try { fs.rmSync(dir, { recursive: true, force: true }); return true; } catch { return false; } }); // so it is gone too
+}
+{ // names chats give themselves
+  const { nameAsk, readName, gist, firstTitle } = await import('./lib.js');
+  for (const [said, now, want] of [['Kitchen floor plan\nMISLEADS', '', 'Kitchen floor plan'], ['Kitchen floor plan\nFITS', 'Kitchen', ''], ['Line 1: "Login redirect bug."\n\nLine 2: **MISLEADS**', 'Kitchen', 'Login redirect bug'], ['Kitchen\nMISLEADS', 'Kitchen', ''], ['<think>hm\nMISLEADS</think>Tax return\nMISLEADS', 'Kitchen', 'Tax return'], ['Tax return', 'Kitchen', ''], ['Tax return', '', 'Tax return'], ['Sure! I would be happy to help you with that and here is what I think.', '', ''], ['', '', ''], [undefined, 'x', '']]) assert.equal(readName(said, now), want, said);
+  const items = [{ r: 'u', t: 'start here' }, ...Array.from({ length: 9 }, (_, i) => [{ r: 'u', t: `ask ${i}` }, { r: 'a', t: 'first bit' }, { r: 't', label: 'x' }, { r: 'a', t: `end ${i} ${'z'.repeat(900)}` }]).flat(), { r: 'u', t: 'for a helper', to: 'Bob' }], ask = nameAsk(items, 'Old');
+  assert(ask.startsWith('Current name: Old') && ask.includes('start here') && ask.includes('ask 8') && ask.includes('end 8') && !ask.includes('ask 2') && !ask.includes('first bit') && !ask.includes('Bob') && !ask.includes('for a helper') && ask.length < 4500);
+  assert.equal(gist([{ r: 'a', t: '**It works.** Now the rest of it.' }]), 'It works. Now the rest of it.'); assert.equal(gist([{ r: 'a', t: 'The kitchen plan is done. Next is the bath.' }]), 'The kitchen plan is done.'); assert(gist([{ r: 'a', t: 'word '.repeat(60) }]).length <= 90); assert.equal(gist([]), '');
+  assert.equal(firstTitle('  hello\nthere'), 'hello');
 }
 // chats without Claude Code
 {

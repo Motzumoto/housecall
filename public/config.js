@@ -75,7 +75,7 @@ function ownServers() {
 }
 
 const tabs = {
-  app: ['Housecall', () => [...aiPart(() => changeAi()), ...notifications(), ...address(), ...tailscale(), el('h3', '', 'This device'), el('p', 'lead', 'To change the password, follow the steps in the README.'), el('div', 'actions', button('quiet', 'Sign out here', () => signOut())), ...others()]],
+  app: ['Housecall', () => [...aiPart(() => changeAi()), ...names(), ...notifications(), ...address(), ...tailscale(), el('h3', '', 'This device'), el('p', 'lead', 'To change the password, follow the steps in the README.'), el('div', 'actions', button('quiet', 'Sign out here', () => signOut())), ...others()]],
   settings: ['Claude Code', () => {
     const find = el('input', 'field'), list = el('div'); find.type = 'search'; find.placeholder = `Search ${data.settings.length} settings`; find.setAttribute('aria-label', 'Search settings'); find.id = 'find';
     const go = () => {
@@ -104,6 +104,11 @@ const tabs = {
     return [el('p', 'lead', 'The whole file. It can hold keys and tokens, so mind who can see your screen. A copy is kept before every change.'), f, el('div', 'actions', button('main', 'Save file', () => save({ raw: f.value })))];
   }],
 };
+function names() {
+  if (!ai.claude && !own()) return [];
+  const flip = async (on) => { try { await change({ naming: on }); toast(on ? 'Chats name themselves.' : 'Names stay as they are.'); draw(true); } catch (e) { toast(e.message, true); } };
+  return [el('h3', '', 'Chat names'), el('div', 'setting', el('div', 'setting-top', el('div', '', el('b', '', 'Chats name themselves')), toggle('Chats name themselves', ai.naming, flip)), el('p', '', 'After a reply, a small model checks whether the name still fits the work. Claude chats use Haiku, the others use their own model, so nothing goes anywhere new. Names you typed stay.'))];
+}
 function others() {
   const n = me.others; if (!n) return [];
   const go = async () => {
