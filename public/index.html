@@ -36,7 +36,8 @@
 <div id="app" hidden>
   <aside id="side" aria-label="Chats">
     <div id="house"></div>
-    <button class="main" id="new" type="button">New chat</button>
+    <div id="begin"><button class="main" id="new" type="button">New chat</button><button class="quiet" id="new-swarm" type="button" hidden>New swarm</button></div>
+    <input id="find-chat" class="field" type="search" placeholder="Search chats" aria-label="Search chats" autocomplete="off" hidden>
     <nav id="list"></nav>
     <p id="usage" hidden></p>
     <div id="places">
@@ -52,6 +53,7 @@
       <h1 id="title">New chat</h1>
       <button id="options" type="button" aria-haspopup="dialog"><span id="options-name">Options</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button>
     </header>
+    <div id="team" hidden><button id="to-lead" class="quiet" type="button">Back to the lead</button><button id="board" type="button" aria-haspopup="dialog"><span id="team-lamps" aria-hidden="true"></span><span id="team-text"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button></div>
     <p id="offline" role="status" hidden>Can't reach the PC. Trying again.</p>
     <div id="scroll"><div id="log" aria-live="off"></div></div>
     <form id="compose">
@@ -63,6 +65,7 @@
         <button id="attach" class="icon" type="button" aria-label="Attach photos or files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
         <input id="pick" type="file" multiple hidden>
         <textarea id="text" rows="1" aria-label="Message" placeholder="Ask for something on the PC"></textarea>
+        <button id="halt" class="icon" type="button" aria-label="Stop" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8h8v8H8z"/></svg></button>
         <button id="go" type="submit" aria-label="Send" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-send" d="M12 19V5m-6 6 6-6 6 6"/><path class="i-stop" d="M8 8h8v8H8z"/></svg></button>
       </div>
     </form>

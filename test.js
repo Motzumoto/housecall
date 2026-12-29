@@ -57,6 +57,20 @@ assert(!due({ from: 0, until: 90 }, 59) && due({ from: 0, until: 90 }, 61));
   assert.deepEqual([go(20_000, a), go(21_000), go(31_000), go(40_000)].flat(), [true]); // closed mid-work
 }
 const { httpCode } = await import('./lib.js');
+{ // file changes, shown as lines
+  const { changeLines, around, askItem } = await import('./lib.js'), f = 'C:/a.js';
+  assert.equal(changeLines({ file_path: f, old_string: 'a\nb\nc', new_string: 'a\nX\nY\nc' }), `${f}\n a\n-b\n+X\n+Y\n c`);
+  assert.equal(changeLines({ file_path: f, old_string: 'x\nx', new_string: 'x', replace_all: true }), `${f}, everywhere in the file\n x\n-x`); // a repeated line is counted once
+  assert.equal(changeLines({ file_path: f, content: 'one\ntwo' }), `${f}\n+one\n+two`);
+  assert.equal(changeLines({ file_path: f, old_string: 'a\nsame\nb', new_string: 'A\nsame\nB\nc' }), `${f}\n-a\n+A\n same\n-b\n+B\n+c`); // what stays in between is not shown as changed
+  { const lines = (sign, d) => d.split('\n').slice(1).filter((l) => l[0] !== sign).map((l) => l.slice(1)).join('\n'), was = 'q\n'.repeat(1500) + 'end', now = 'r\nq\n'.repeat(900); for (const [x, y] of [[was, now], ['a\nb\na\nc', 'c\na\nb'], ['', 'x'], ['x\n', 'x']]) { const d = changeLines({ file_path: f, old_string: x, new_string: y }); assert(lines('+', d) === x && lines('-', d) === y); } } // both sides can be read back whole
+  assert(askItem('1', { tool_name: 'Edit', input: { file_path: f, old_string: 'a', new_string: 'b' } }).title === 'Edit a.js' && toolItem({ id: '1', name: 'Edit', input: { file_path: f } }).label === 'Edited a.js');
+  for (const x of [{ file_path: f }, { file_path: f, content: '' }, { file_path: f, old_string: 'a', new_string: 'b', extra: 1 }, { file_path: f, content: 'a', new_string: 'b' }, { old_string: 'a', new_string: 'b' }]) assert.equal(changeLines(x), null, JSON.stringify(x)); // shown whole instead
+  const odd = askItem('1', { tool_name: 'Edit', input: { file_path: f, old_string: 'a', new_string: 'b', extra: 'boo' } }), big = askItem('1', { tool_name: 'Write', input: { file_path: f, content: 'y\n'.repeat(9000) } });
+  assert(!odd.diff && odd.detail.includes('boo') && big.diff && big.detail.length > 18_000); // an approval never leaves anything out
+  assert(!askItem('1', { tool_name: 'mcp__x__y', input: { file_path: f, content: 'a' } }).diff);
+  assert.equal(around('Hello there', 'there'), 'Hello there'); assert(around(`${'a '.repeat(60)}needle in here`, 'needle').startsWith('…') && around(`${'a '.repeat(60)}needle in here`, 'needle').includes('needle in here'));
+}
 assert.deepEqual([httpCode({ code: 413 }), httpCode({ code: 23 }), httpCode({ code: 'ENOENT' }), httpCode({})], [413, 0, 0, 0]);
 {
   // first https setup, with Cloudflare and Let's Encrypt played by stand-ins
@@ -92,6 +106,20 @@ const { afterFail, loginWait } = await import('./lib.js');
   assert.equal(loginWait(f, T), 10 * 60_000);
   for (let r = 0; r < 20; r++) for (let i = 0; i < 5; i++) f = afterFail(f, T);
   assert.equal(loginWait(f, T), 60 * 60_000); // capped at an hour
+}
+{ // a swarm's helpers, from what Claude Code reports
+  const { teamEvent, swarmNote } = await import('./lib.js'), team = [], sys = (subtype, more) => teamEvent(team, { type: 'system', subtype, task_id: 'a1', run_id: '2', ...more }, 1000);
+  assert.equal(sys('task_started', { task_type: 'local_bash' }), ''); assert.equal(team.length, 0); // a command is not a helper
+  assert.equal(sys('task_started', { task_type: 'local_agent', description: 'Docs check' }), 'state');
+  assert.equal(sys('task_progress', { description: 'Reading a.js', usage: { total_tokens: 500, tool_uses: 2 } }), 'progress');
+  assert.deepEqual([team[0].name, team[0].state, team[0].now, team[0].tokens, team[0].steps], ['Docs check', 'busy', 'Reading a.js', 500, 2]);
+  assert.equal(sys('task_notification', { status: 'completed', run_id: '1' }), ''); assert.equal(team[0].state, 'busy'); // word from an earlier run
+  assert.equal(sys('task_notification', { status: 'completed', summary: 'All good.' }), 'state'); assert.deepEqual([team[0].state, team[0].report, team[0].ended], ['done', 'All good.', 1000]);
+  assert.equal(sys('task_progress', { description: 'late' }), ''); assert.equal(team[0].now, '');
+  sys('task_started', { task_type: 'local_agent', description: 'Woken', run_id: '3' }); assert.deepEqual([team.length, team[0].name, team[0].state], [1, 'Docs check', 'busy']); // a message wakes the same helper
+  sys('task_notification', { status: 'stopped', run_id: '3' }); assert.equal(team[0].state, 'stopped');
+  assert(swarmNote({ size: 4, model: 'haiku' }).includes('more than 4') && swarmNote({ size: 4, model: 'haiku' }).includes('model "haiku"') && !swarmNote({ size: 4, model: 'default' }).includes('default'));
+  const line = { type: 'user', isSidechain: true, message: { content: 'the brief' } }; assert.deepEqual([readEntry(line).length, readEntry(line, true)[0].t], [0, 'the brief']);
 }
 // chats without Claude Code
 {

@@ -34,16 +34,28 @@ function transcript(id) {
   return files.get(sid) || null;
 }
 
+// A helper's transcript sits in a folder of the session that started it.
+function helperFile(session, helper) {
+  if (!/^[0-9a-f-]{36}$/.test(session) || !/^\w{1,60}$/.test(helper)) return null;
+  for (const d of fs.readdirSync(path.join(HOME, 'projects'))) { const f = path.join(HOME, 'projects', d, session, 'subagents', `agent-${helper}.jsonl`); if (fs.existsSync(f)) return f; }
+  return null;
+}
+export const followAgent = (id, put) => follow(() => transcript(id), put);
+/** said: [{ at, t, r }], what the user told this helper. Claude Code doesn't put that in the transcript, so it is kept with its place in it. */
+export const followHelper = (session, helper, said, put) => follow(() => helperFile(session, helper), put, said);
+
 /** Follows one transcript. put(i, item) is called for every new or changed item. */
-export function follow(id, put) {
-  const items = [], tools = new Map(); let at = 0, rest = Buffer.alloc(0), file = null, started = false;
-  const add = (x) => { items.push(x); if (x.r === 't') tools.set(x.id, items.length - 1); if (started) put(items.length - 1, x); };
+function follow(find, put, said) {
+  const items = [], tools = new Map(), helper = Boolean(said); let at = 0, rest = Buffer.alloc(0), file = null, started = false, count = 0, next = 0;
+  const show = (x) => { items.push(x); if (x.r === 't') tools.set(x.id, items.length - 1); if (started) put(items.length - 1, x); };
+  const mine = () => { while (said?.[next]?.at <= count) { const x = said[next++]; show({ r: x.r || 'u', t: x.t }); } };
+  const add = (x) => { mine(); show(helper && x.r === 'u' ? { r: 'peer', from: 'the lead', t: x.t } : x); count++; };
   function read() {
-    file ??= transcript(id); if (!file) return;
+    file ??= find(); if (!file) return;
     let size; try { size = fs.statSync(file).size; } catch { return; }
     if (size < at) { at = 0; rest = Buffer.alloc(0); }
     if (size === at) return;
-    let from = at, cut = false; if (!started && size - at > TAIL) { from = size - TAIL; cut = true; }
+    let from = at, cut = false; const tail = helper ? TAIL * 12 : TAIL; if (!started && size - at > tail) { from = size - tail; cut = true; } // a helper's file also holds every request it made
     const b = Buffer.alloc(size - from), fd = fs.openSync(file, 'r');
     try { at = from + fs.readSync(fd, b, 0, b.length, from); } finally { fs.closeSync(fd); }
     let all = Buffer.concat([rest, b]); if (cut) all = all.subarray(all.indexOf(10) + 1);
@@ -51,7 +63,7 @@ export function follow(id, put) {
     for (const line of all.subarray(0, end + 1).toString('utf8').split('\n')) {
       if (!/"type":"(user|assistant)"/.test(line)) continue;
       let e; try { e = JSON.parse(line); } catch { continue; }
-      for (const x of readEntry(e)) {
+      for (const x of readEntry(e, helper)) {
         if (x.r !== 'done') { add(x); continue; }
         const i = tools.get(x.id); if (i === undefined) continue;
         Object.assign(items[i], { ok: x.ok, out: x.out }); tools.delete(x.id); if (started) put(i, items[i]);
@@ -59,9 +71,9 @@ export function follow(id, put) {
     }
     if (cut && !started) items.unshift({ r: 'note', t: 'Showing the latest part of this session.' }), tools.forEach((v, k) => tools.set(k, v + 1));
   }
-  read(); started = true;
+  read(); mine(); started = true;
   const timer = setInterval(() => { try { read(); } catch (e) { console.error('transcript:', e.message); } }, 700);
-  return { items, stop: () => clearInterval(timer) };
+  return { items, stop: () => clearInterval(timer), found: () => Boolean(file), tell: (t, r) => { said.push({ at: count, t, ...(r && { r }) }); mine(); } };
 }
 
 /** The latest items of a session, read once. */

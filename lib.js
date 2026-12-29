@@ -25,18 +25,40 @@ export function hostAllowed(host, port, pcName, tailscale = false) {
 }
 
 const base = (p) => String(p).split(/[\\/]/).pop();
-const VERBS = { Read: 'Read', List: 'Looked in', Edit: 'Edited', Write: 'Wrote', NotebookEdit: 'Edited', Grep: 'Searched for', Glob: 'Looked for', WebSearch: 'Searched the web for', WebFetch: 'Opened', Skill: 'Used', Agent: 'Asked a helper to', Task: 'Asked a helper to' };
+const VERBS = { Read: 'Read', List: 'Looked in', Edit: 'Edited', Write: 'Wrote', NotebookEdit: 'Edited', Grep: 'Searched for', Glob: 'Looked for', WebSearch: 'Searched the web for', WebFetch: 'Opened', Skill: 'Used', Agent: 'Started a helper:', Task: 'Started a helper:', SendMessage: 'Sent a message:' };
+const TO_DO = { Read: 'Read', List: 'Look in', Edit: 'Edit', Write: 'Write', NotebookEdit: 'Edit', Grep: 'Search for', Glob: 'Look for', WebSearch: 'Search the web for', WebFetch: 'Open', Skill: 'Use', Agent: 'Start a helper:', Task: 'Start a helper:', SendMessage: 'Send a message:' }; // before it happened
+
+// A file change as lines: "-" goes, "+" comes, the rest stays. Null when the input holds anything these lines would leave out.
+const CHANGE = new Set(['file_path', 'old_string', 'new_string', 'replace_all', 'content']);
+export function changeLines(input) {
+  const { file_path: file, old_string: was = '', new_string: now = input.content, replace_all: all } = input;
+  if ([file, was, now].some((x) => typeof x !== 'string') || was === now || Object.keys(input).some((k) => !CHANGE.has(k)) || ('content' in input && ('old_string' in input || 'new_string' in input))) return null;
+  const a = was ? was.split('\n') : [], b = now ? now.split('\n') : [], w = b.length + 1, out = [];
+  // left[i * w + j]: how many lines a from i and b from j still share. Past a million pairs nothing is matched up, and it all shows as gone and new.
+  const left = a.length * b.length < 1e6 ? new Uint32Array((a.length + 1) * w) : null;
+  if (left) for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) left[i * w + j] = a[i] === b[j] ? left[(i + 1) * w + j + 1] + 1 : Math.max(left[(i + 1) * w + j], left[i * w + j + 1]);
+  for (let i = 0, j = 0; i < a.length || j < b.length;) {
+    if (left && i < a.length && j < b.length && a[i] === b[j]) { out.push(` ${a[i++]}`); j++; } else if (i < a.length && (j === b.length || !left || left[(i + 1) * w + j] >= left[i * w + j + 1])) out.push(`-${a[i++]}`); else out.push(`+${b[j++]}`);
+  }
+  return [file + (all ? ', everywhere in the file' : ''), ...out].join('\n');
+}
+
+// The words around a search hit, on one line.
+export function around(text, want) {
+  const i = text.toLowerCase().indexOf(want);
+  return (i > 30 ? '…' : '') + text.slice(Math.max(0, i - 30), i + 90);
+}
 
 // Turns a tool call into the one line shown in the chat, plus the detail behind it.
-export function toolItem({ id, name, input = {} }) {
-  const what = input.file_path ? base(input.file_path) : input.description || input.pattern || input.query || input.url || input.skill || input.command || input.questions?.[0]?.question || '';
+export function toolItem({ id, name, input = {} }, verbs = VERBS) {
+  const what = input.file_path ? base(input.file_path) : input.description || input.pattern || input.query || input.url || input.skill || input.command || input.questions?.[0]?.question || input.summary || '';
   if (name.startsWith('mcp__')) { // the real name first: the rest is whatever the model wrote
     const real = name.slice(5).replace(/_+/g, ' ');
     return { r: 't', id, name, label: (what ? `${real}: ${what}` : real).slice(0, 160), detail: JSON.stringify(input, null, 1).slice(0, 2000), ok: null, out: '' };
   }
-  const label = VERBS[name] ? `${VERBS[name]} ${what}` : what || name.replace(/_+/g, ' ');
-  const detail = input.command || input.file_path || input.url || JSON.stringify(input, null, 1);
-  return { r: 't', id, name, label: label.trim().slice(0, 160), detail: String(detail).slice(0, 2000), ok: null, out: '' };
+  const label = verbs[name] ? `${verbs[name]} ${what}` : what || name.replace(/_+/g, ' ');
+  const diff = changeLines(input), detail = diff || input.command || input.file_path || input.url || JSON.stringify(input, null, 1);
+  return { r: 't', id, name, label: label.trim().slice(0, 160), detail: String(detail).slice(0, diff ? 4000 : 2000), ...(diff && { diff: true }), ok: null, out: '' };
 }
 
 // Does a value match a setting's published type?
@@ -54,9 +76,10 @@ export function fits(s, v) {
 
 // A request from Claude that waits for the person: a permission, a plan, or questions.
 export function askItem(id, r) {
-  const { label } = toolItem({ id, name: r.tool_name, input: r.input });
-  const detail = (!r.tool_name.startsWith('mcp__') && r.input.command) || JSON.stringify(r.input, null, 1); // never shortened: it is what gets approved
-  const it = { r: 'ask', id, state: 'open', tool: r.tool_name, title: label, detail };
+  const { label } = toolItem({ id, name: r.tool_name, input: r.input }, TO_DO);
+  const own = !r.tool_name.startsWith('mcp__'), diff = own && changeLines(r.input);
+  const detail = diff || (own && r.input.command) || JSON.stringify(r.input, null, 1); // never shortened: it is what gets approved
+  const it = { r: 'ask', id, state: 'open', tool: r.tool_name, title: label, detail, ...(diff && { diff: true }) };
   if (r.tool_name === 'AskUserQuestion') Object.assign(it, { kind: 'questions', questions: r.input.questions || [] });
   else if (r.tool_name === 'ExitPlanMode') Object.assign(it, { kind: 'plan', title: 'Plan ready', detail: String(r.input.plan || '') });
   else Object.assign(it, { kind: 'tool', always: (r.permission_suggestions || []).flatMap((x) => (x.rules || []).map((y) => `${y.toolName}${y.ruleContent ? `: ${y.ruleContent}` : ''}`)) });
@@ -66,9 +89,9 @@ export function askItem(id, r) {
 // Keeps a file name Windows will accept, whatever the phone sends.
 export const safeName = (n) => (String(n).split(/[\\/]/).pop().replace(/[<>:"|?*\u0000-\u001f]/g, '_').replace(/^\.+|[. ]+$/g, '').replace(/^(con|prn|aux|nul|com\d|lpt\d)(?=\.|$)/i, '_$1').slice(-120) || 'file');
 
-// One transcript line from a terminal session, as the items the page shows. "done" closes an earlier step.
-export function readEntry(e) {
-  if (!['user', 'assistant'].includes(e.type) || e.isSidechain || !e.message) return []; // the file also keeps internal copies under other types
+// One transcript line from a terminal session or a helper, as the items the page shows. "done" closes an earlier step.
+export function readEntry(e, helper = false) {
+  if (!['user', 'assistant'].includes(e.type) || Boolean(e.isSidechain) !== helper || !e.message) return []; // the file also keeps internal copies under other types
   const c = e.message.content, blocks = typeof c === 'string' ? [{ type: 'text', text: c }] : c || [], out = [];
   for (const b of blocks) {
     if (e.type === 'assistant') {
@@ -91,6 +114,32 @@ export function readEntry(e) {
   }
   return out;
 }
+
+// ---------- swarms: a lead and the helpers it starts ----------
+/** Keeps a chat's helpers up to date with what Claude Code reports. Says what changed: 'state', 'progress' or nothing. */
+export function teamEvent(team, e, now) {
+  if (e.type !== 'system') return '';
+  let h = team.find((x) => x.id === e.task_id);
+  if (e.subtype === 'task_started' && e.task_type === 'local_agent') {
+    if (!h) { h = { id: e.task_id, name: String(e.description || 'Helper').slice(0, 60), said: [] }; team.push(h); }
+    Object.assign(h, { run: e.run_id, state: 'busy', now: 'Starting', behind: e.is_backgrounded !== false, tokens: 0, steps: 0, began: now, ended: 0 }); // also when a finished one is woken by a message
+    return 'state';
+  }
+  if (!h || (e.run_id && h.run && e.run_id < h.run)) return ''; // not a helper, or late word from an earlier run
+  if (e.usage) { h.tokens = e.usage.total_tokens || h.tokens; h.steps = e.usage.tool_uses || h.steps; }
+  if (e.subtype === 'task_progress' && h.state === 'busy') { h.now = String(e.description || '').slice(0, 120); return 'progress'; }
+  if (e.subtype !== 'task_notification') return '';
+  Object.assign(h, { state: { completed: 'done', failed: 'failed' }[e.status] || 'stopped', now: '', ended: now, report: String(e.summary || '').slice(0, 4000) });
+  return 'state';
+}
+
+/** What the lead is told, on top of the job itself. */
+export const swarmNote = ({ size, model }) => `The user started this chat as a swarm: they are asking for several helpers at once, and that goes above any standing preference against subagents. You lead it. ` +
+  `Split the job into parts that can be done side by side and start a helper for each with the Agent tool, with run_in_background true${model === 'default' ? '' : `, model "${model}"`} and a description of 2 to 4 words that names its part, because the user sees it as the helper's name. ` +
+  `Never have more than ${size} helpers running at once. When there are more parts, start the next ones as others finish. ` +
+  `Give each a complete brief: the goal, what is already known, which files are its own, what not to touch and what to report. Two helpers never change the same file. Do overlapping parts one after another, or use isolation "worktree" in a git repository. ` +
+  `Don't do the helpers' parts yourself. After starting them, end your turn: you are told when one finishes. The user can stop a helper, so don't start a stopped one again unless they ask. ` +
+  `Before you rely on a report, look at what was really changed. End with one short summary of the result. If the job doesn't split, say so in one sentence and do it without helpers.`;
 
 // Which chats and sessions just finished or started waiting on the user. `seen` carries what was known between calls.
 // A short wait first, so a session that pauses between two steps does not count as finished.

@@ -16,7 +16,7 @@ export function s(tag, attrs, parent) {
   return n;
 }
 const ICONS = {
-  menu: 'M4 7h16M4 12h16M4 17h10', x: 'M6 6l12 12M18 6 6 18', bin: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13', plus: 'M12 5v14M5 12h14', folder: 'M3 6h6l2 2h10v11H3z', file: 'M6 3h8l4 4v14H6zM14 3v4h4',
+  stop: 'M8 8h8v8H8z', menu: 'M4 7h16M4 12h16M4 17h10', x: 'M6 6l12 12M18 6 6 18', bin: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13', plus: 'M12 5v14M5 12h14', folder: 'M3 6h6l2 2h10v11H3z', file: 'M6 3h8l4 4v14H6zM14 3v4h4',
   screen: 'M3 5h18v12H3zM9 21h6M12 17v4', dials: 'M4 7h10M18 7h2M4 17h2M10 17h10M14 5h4v4h-4zM6 15h4v4H6z', keys: 'M3 7h18v11H3zM7 11h.01M11 11h.01M15 11h.01M8 15h8', more: 'M5 12h.01M12 12h.01M19 12h.01', down: 'm7 10 5 5 5-5', up: 'M12 19V5m-6 6 6-6 6 6', swap: 'M4 8h13l-3-3M20 16H7l3 3', fit: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
 };
 export function icon(name) { const v = s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }); s('path', { d: ICONS[name] }, v); return v; }
@@ -39,6 +39,17 @@ export async function api(path, method = 'GET', data) {
   if (r.status === 401 && path !== '/api/login') { onSignedOut(); throw new Error('Sign in again.'); }
   if (!r.ok) throw new Error(out.error || 'Something went wrong.');
   return out;
+}
+
+/** Sends one file to the PC. onstep hears how far it is, done gives what the PC saved. */
+export function sendFile(file, onstep, to) {
+  const xhr = new XMLHttpRequest(), done = new Promise((yes, no) => {
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) onstep(e.loaded < e.total ? `${Math.floor(e.loaded / e.total * 100)}%` : 'Saving'); };
+    xhr.onload = () => { let r = {}; try { r = JSON.parse(xhr.responseText); } catch { /* handled below */ } if (xhr.status === 200) yes(r); else no(new Error(r.error || "Didn't upload")); };
+    xhr.onerror = () => no(new Error("Didn't upload"));
+  });
+  xhr.open('POST', `/api/upload?name=${encodeURIComponent(file.name)}${to ? `&to=${encodeURIComponent(to)}` : ''}`); xhr.setRequestHeader('Content-Type', 'application/octet-stream'); xhr.send(file);
+  return { done, stop: () => xhr.abort() };
 }
 
 // ---------- sheets ----------

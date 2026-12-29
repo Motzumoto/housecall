@@ -26,9 +26,22 @@ The house is the chat list. Each window is a chat: **lit** while Claude works, *
 
 **Claude Code chats**
 - Chats run on the PC, so they keep going when you close the page.
-- Approve or refuse steps, answer questions and review plans from the phone.
+- Approve or refuse steps, answer questions and review plans from the phone. File changes show line by line what goes and what comes.
+- Send another message while Claude works. It reads it at its next step.
 - Pick the model, effort, permission mode and folder for each chat.
-- Attach photos and files up to 2 GB. Tap a path in a reply to open that file.
+- Attach photos and files up to 2 GB. Tap a path in a reply to read that file.
+- Search everything said in your chats. Each chat keeps its own unsent draft.
+
+**Swarms**
+- Give one job to several Claude helpers at once. A lead splits it up, starts them and checks their work.
+- You pick how many may work at the same time, from 2 to 8, and Housecall holds the lead to it. The helpers can use a smaller model than the lead.
+- Each helper is a small window above the chat, lit while it works and blue when it needs you. Open one to follow its steps, send it a message or stop it.
+- One button stops the lead and every helper. What they already changed stays.
+- Every helper uses your Claude usage like a chat of its own.
+
+**Files**
+- Browse the PC's folders, read text, code and pictures, and download anything.
+- Add photos and files from the phone to any folder. Nothing is written over.
 
 **Sessions in your terminals**
 - See the Claude Code sessions open in terminals on the PC and follow them live.
@@ -90,6 +103,7 @@ The name points at your PC's home address, so it still only opens at home or ove
 ## Safety
 
 - **The password is the whole lock.** Someone who gets in can run commands and answer admin prompts. Five wrong tries mean a five-minute wait, and each further five doubles it, up to an hour.
+- **Lost a phone?** On another device, use **Settings > Housecall > Other devices** to sign the rest out, then change the password as described below.
 - **Never forward ports 443, 8470 or 8480 to 8499.** Without https the page is plain http, so it relies on your network or VPN being private. The screen link is always encrypted.
 - **On a laptop**, a café's Wi-Fi also uses private addresses, so people there could reach the sign-in page. Run `Stop-Service HousecallWeb` as administrator before you go, or keep Housecall on a PC that stays home.
 - The part that faces the network runs as its own Windows account with no special rights. Only that account can talk to the part that controls the screen, and only an administrator can change the program files.
@@ -105,6 +119,7 @@ The name points at your PC's home address, so it still only opens at home or ove
 | A terminal session can be read but not typed into | It runs as administrator. |
 | "Nothing answered" when connecting a model | Start Ollama, or the local server in LM Studio, on the PC and connect again. |
 | A model on your PC forgets the start of a chat | Ollama may give it little memory. Set the Windows variable `OLLAMA_CONTEXT_LENGTH` to `16384` or more, if your graphics card can handle it, then restart Ollama. |
+| A message to a helper wasn't passed on | Only the lead can speak to its helpers, so Housecall asks it to and tells you when it didn't. Send it again. |
 | No picture | Check the graphics driver. Windows N editions also need Microsoft's Media Feature Pack. |
 | Game mode has no controller | Install the [ViGEmBus driver](https://github.com/nefarius/ViGEmBus/releases). |
 | Logs | `C:\ProgramData\Housecall\logs` and `%LOCALAPPDATA%\Housecall\chats.log` |

@@ -75,11 +75,13 @@ async function body(req) {
   try { return Object(JSON.parse(s)); } catch { throw refuse(400, 'Bad request.'); }
 }
 
+const passing = new Set(); // { res, key }: what each sign-in has open, so signing it out also ends what it was watching
 function passOn(req, res) {
+  const one = { res, key: sessionKey(req) }; passing.add(one);
   const headers = { ...req.headers, 'x-housecall': link }; delete headers.cookie;
   const out = http.request({ host: '127.0.0.1', port: BACK, path: req.url, method: req.method, headers }, (r) => { res.writeHead(r.statusCode, r.headers); r.pipe(res); });
   out.on('error', () => { if (!res.headersSent) json(res, 503, { error: "Chats and files start once someone signs in to Windows. You can do that from Screen.", away: true }); else res.destroy(); });
-  res.on('close', () => out.destroy());
+  res.on('close', () => { passing.delete(one); out.destroy(); });
   req.pipe(out);
 }
 
@@ -98,7 +100,7 @@ async function handle(req, res) {
     return fs.createReadStream(f).pipe(res);
   }
   const canSetUp = !auth && isLoopback(from);
-  if (url.pathname === '/api/me') return json(res, 200, { signedIn: signedIn(req), needsSetup: !auth, canSetUp });
+  if (url.pathname === '/api/me') return json(res, 200, { signedIn: signedIn(req), needsSetup: !auth, canSetUp, ...(signedIn(req) && { others: Object.entries(auth.sessions).filter(([k, end]) => end > Date.now() && k !== sessionKey(req)).length }) });
   if (url.pathname === '/api/setup' && post) {
     if (!canSetUp) return json(res, 403, { error: 'Choose the password on the PC itself.' });
     const { password } = await body(req);
@@ -123,7 +125,13 @@ async function handle(req, res) {
     return json(res, 200, {});
   }
   if (!signedIn(req)) return json(res, 401, { error: 'Sign in first.' });
-  if (url.pathname === '/api/logout' && post) { delete auth.sessions[sessionKey(req)]; saveAuth(); closeScreen(); return json(res, 200, {}); }
+  if (url.pathname === '/api/logout' && post) { // this device, or every other one
+    const mine = sessionKey(req), others = (await body(req)).others === true, out = Object.keys(auth.sessions).filter((k) => (k !== mine) === others);
+    for (const k of out) delete auth.sessions[k];
+    saveAuth(); closeScreen();
+    for (const p of passing) if (out.includes(p.key)) p.res.destroy();
+    return json(res, 200, {});
+  }
   if (url.pathname === '/api/tailscale' && !post) return json(res, 200, tailStatus());
   if (url.pathname === '/api/tailscale' && post) {
     const { on } = await body(req); if (typeof on !== 'boolean') throw refuse(400, 'Bad request.');

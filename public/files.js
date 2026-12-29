@@ -1,8 +1,9 @@
 // Browse the PC's folders: open or download a file, hand it to Claude, or pick a folder for a chat.
-import { api, button, el, fileUrl, icon, isPicture, sheet, size } from './core.js';
+import { api, button, el, fileUrl, icon, isPicture, sendFile, sheet, size, toast } from './core.js';
+import { md } from './md.js';
 
 const remembered = () => { try { return localStorage.getItem('folder') || ''; } catch { return ''; } };
-const canView = (n) => isPicture(n) || /\.(pdf|mp4|mov|mp3|txt|log|md)$/i.test(n);
+const isMedia = (n) => /\.(pdf|mp4|mov|mp3)$/i.test(n);
 
 const day = (t) => { const d = new Date(t); return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(d.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) }); };
 
@@ -12,17 +13,33 @@ export function openFile(path, onUse) {
   if (isPicture(name)) { const i = el('img', 'peek'); i.alt = name; i.src = fileUrl(path, true); i.onerror = () => i.replaceWith(el('p', 'error', "That picture couldn't be opened.")); box.inside.append(i); }
   const row = el('div', 'actions');
   const link = (text, view, cls) => { const a = el('a', cls, text); a.href = fileUrl(path, view); if (view) { a.target = '_blank'; a.rel = 'noopener'; } else a.download = name; return a; };
-  if (canView(name) && !isPicture(name)) row.append(link('Open', true, 'main'));
+  if (isMedia(name)) row.append(link('Open', true, 'main'));
   row.append(link('Download', false, 'quiet'));
   if (onUse) row.append(button('quiet', 'Use in this chat', () => { box.close(); onUse(path); }));
   box.inside.append(el('p', 'path', path), row);
+  if (!isPicture(name) && !isMedia(name)) read(path, box.inside);
+}
+async function read(path, into) {
+  try {
+    const { text, more, binary } = await api(`/api/text?path=${encodeURIComponent(path)}`); if (binary) return;
+    const page = /\.md$/i.test(path) ? el('div', 'it') : el('pre', 'page', el('code', '', text));
+    if (page.matches('.it')) page.innerHTML = md(text); // md() escapes everything it is given
+    into.append(text.trim() ? page : el('p', 'none', 'This file is empty.')); if (more) into.append(el('p', 'none', 'That was the first part. Download it to see the rest.'));
+  } catch (e) { into.append(el('p', 'error', e.message)); }
 }
 
 export function browse({ pick, onUse, start }) {
   const box = sheet(pick ? 'Choose a folder' : 'Files on the PC');
   const where = el('nav', 'crumbs'), find = el('input', 'field'), list = el('div', 'files'), foot = el('div', 'actions');
   find.type = 'search'; find.placeholder = 'Find in this folder'; find.setAttribute('aria-label', 'Find in this folder');
-  box.inside.append(where, find, list); if (pick) box.inside.append(foot);
+  const input = el('input'), add = button('quiet', 'Add files', () => input.click()); input.type = 'file'; input.multiple = true; input.hidden = true;
+  input.onchange = async () => {
+    const to = now.path, files = [...input.files]; input.value = ''; add.disabled = true; let n = 0;
+    try { for (const f of files) { await sendFile(f, (t) => { add.textContent = files.length > 1 ? `${n + 1} of ${files.length}, ${t}` : t; }, to).done; n++; } } catch (e) { toast(e.message, true); }
+    add.disabled = !now.path; add.textContent = 'Add files';
+    if (n) { if (n === files.length) toast(`${n > 1 ? `${n} files are` : 'The file is'} on the PC.`); if (now.path === to) go(to); }
+  };
+  box.inside.append(where, el('div', 'inline', find, pick ? null : add, input), list); if (pick) box.inside.append(foot);
   where.setAttribute('aria-label', 'Folders above this one');
   let now = null;
   function trail() {
@@ -46,7 +63,7 @@ export function browse({ pick, onUse, start }) {
   async function go(path) {
     try {
       now = await api(`/api/folder?path=${encodeURIComponent(path)}`);
-      find.value = ''; trail(); draw(); list.scrollTop = 0;
+      find.value = ''; trail(); draw(); list.scrollTop = 0; if (add.textContent === 'Add files') add.disabled = !now.path;
       try { localStorage.setItem('folder', now.path); } catch { /* private mode */ }
       foot.replaceChildren(button('main', 'Use this folder', () => { box.close(); pick(now.path); })); foot.firstChild.disabled = !now.path;
     } catch (e) { if (path && !now) return go(''); list.replaceChildren(el('p', 'error', e.message), now ? button('quiet', 'Back', draw) : ''); }

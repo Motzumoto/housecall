@@ -8,12 +8,12 @@ import { spawn, execFileSync } from 'node:child_process';
 import { randomUUID, randomBytes, timingSafeEqual } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { Console } from 'node:console';
-import { toolItem, askItem, safeName, changes, lastWords, httpCode } from './lib.js';
+import { toolItem, askItem, safeName, changes, lastWords, httpCode, around, teamEvent, swarmNote } from './lib.js';
 import { reply, listModels, cleanUrl, kindOf } from './ai.js';
 import { makeMcp, readServers, aboutServer } from './mcp.js';
 import { pushTo } from './push.js';
 import { listApps, openApp } from './apps.js';
-import { listAgents, follow, recent, tellAgent, agentKeys, agentScreen } from './agents.js';
+import { listAgents, followAgent, followHelper, recent, tellAgent, agentKeys, agentScreen } from './agents.js';
 import { getSettings, setSetting, setRaw, setMemory, changeServer } from './settings.js';
 
 const PORT = Number(process.env.HOUSECALL_BACK || 8471);
@@ -34,12 +34,13 @@ const CHATS = path.join(DATA, 'chats');
 const UPLOADS = path.join(DATA, 'uploads');
 const BACKUPS = path.join(DATA, 'backups');
 const AI = path.join(DATA, 'ai.json');
-const MAX_UPLOAD = 2 * 1024 ** 3;
+const MAX_UPLOAD = 2 * 1024 ** 3, MAX_TEXT = 300_000;
 const CHOICES = { // what each chat can be set to
   model: ['default', 'fable', 'opus', 'sonnet', 'haiku'],
   effort: ['default', 'low', 'medium', 'high', 'xhigh', 'max'],
   mode: ['auto', 'default', 'acceptEdits', 'plan', 'bypassPermissions'],
 };
+const SWARM = [2, 8]; // fewest and most helpers at once
 const OWN_MODES = ['default', 'acceptEdits', 'bypassPermissions']; // the ones that work without Claude Code
 const IDLE_MS = 30 * 60_000;
 const NOTE = 'The user is reading this in Housecall, a small web chat, usually on a phone and away from this PC. ' +
@@ -69,7 +70,7 @@ for (const f of fs.readdirSync(CHATS)) {
   if (!f.endsWith('.json')) continue;
   try {
     const c = JSON.parse(fs.readFileSync(path.join(CHATS, f), 'utf8'));
-    if (c.busy) { c.busy = false; c.items.push({ r: 'note', t: 'Housecall restarted before this reply finished.' }); }
+    const cutOff = endTeam(c); if (c.busy || cutOff) { c.busy = false; c.items.push({ r: 'note', t: `Housecall restarted before ${cutOff ? 'the helpers' : 'this reply'} finished.` }); }
     for (const it of c.items) if (it.r === 'ask' && it.state === 'open') it.state = 'gone';
     chats.set(c.id, { effort: 'default', mode: 'auto', cwd: os.homedir(), ...c });
   } catch (e) { console.error(`could not read chat ${f}: ${e.message}`); }
@@ -104,8 +105,15 @@ function saveNow(c) {
 function saveSoon(c) {
   if (!saveTimers.has(c.id)) saveTimers.set(c.id, setTimeout(() => saveNow(c), 800));
 }
-const waitingOn = (c) => c.busy && c.items.some((x) => x.r === 'ask' && x.state === 'open');
-const summary = (c) => ({ id: c.id, title: c.title, model: c.model, effort: c.effort, mode: c.mode, cwd: c.cwd, started: c.started, updated: c.updated, busy: c.busy, asking: waitingOn(c) });
+const waitingOn = (c) => live.has(c.id) && c.items.some((x) => x.r === 'ask' && x.state === 'open');
+const running = (c) => (c.team || []).filter((h) => h.state === 'busy').length;
+const resting = (c) => !c.busy && !running(c); // closing claude would cut nothing off
+/** Marks helpers that can't still be running. Says how many there were. */
+function endTeam(c) { const cut = (c.team || []).filter((h) => h.state === 'busy'); for (const h of cut) Object.assign(h, { state: 'stopped', now: '', ended: Date.now() }); return cut.length; }
+const teamOf = (c) => (c.team || []).map(({ said, report, run, behind, ...h }) => ({ ...h, asking: h.state === 'busy' && c.items.some((x) => x.r === 'ask' && x.state === 'open' && x.by === h.id) }));
+const helperId = (c, h) => `h:${c.id}:${h.id}`;
+function findHelper(id) { const m = /^h:([0-9a-f-]{36}):(\w+)$/.exec(id), c = m && chats.get(m[1]), h = c?.team?.find((x) => x.id === m[2]); return h ? { c, h } : null; }
+const summary = (c) => ({ ...(c.team && { helpers: [running(c), c.team.length] }), ...(running(c) && { status: 'shell' }), id: c.id, title: c.title, model: c.model, effort: c.effort, mode: c.mode, cwd: c.cwd, started: c.started, updated: c.updated, busy: c.busy, asking: waitingOn(c) });
 let usage = null, commands = [];
 const list = () => [...chats.values()].sort((a, b) => b.updated - a.updated).map(summary);
 const send = (v, msg) => v.res.write(`data: ${JSON.stringify(msg)}\n\n`);
@@ -128,9 +136,19 @@ setInterval(() => {
     if (body) phones.tell({ id: a.id, title: a.needs ? `${a.title} needs you` : a.title, body }, a.needs);
   }
 }, 1500).unref();
-function openAgent(id) {
-  if (!following.has(id)) following.set(id, follow(id, (i, item) => toChat(id, { k: 'item', i, item })));
+function watch(id, begin) {
+  if (!following.has(id)) following.set(id, begin((i, item) => toChat(id, { k: 'item', i, item })));
   return following.get(id);
+}
+function openHelper(c, h) {
+  const f = watch(helperId(c, h), (put) => followHelper(c.session, h.id, h.said, put));
+  return f.found() || h.state === 'busy' ? f.items : [{ r: 'note', t: "Claude Code no longer has this helper's steps. This is what it reported." }, { r: 'a', t: h.report || 'Nothing.' }];
+}
+// Word about helpers comes with every step they take, so it goes out in batches.
+const teamTimers = new Map();
+function tellTeam(c, state) {
+  saveSoon(c); if (state) toAll();
+  if (!teamTimers.has(c.id)) teamTimers.set(c.id, setTimeout(() => { teamTimers.delete(c.id); const msg = { k: 'team', team: teamOf(c) }; for (const v of viewers) if (v.chat === c.id || v.chat?.startsWith(`h:${c.id}:`)) send(v, msg); }, 300));
 }
 function closeAgent(id) { if (id && following.has(id) && ![...viewers].some((v) => v.chat === id)) { following.get(id).stop(); following.delete(id); } }
 
@@ -158,7 +176,8 @@ function childEnv() {
   return env;
 }
 
-function dropAsks(c, id) {
+function dropAsks(c, id) { // without an id, everything in this chat has ended
+  if (!id) endTeam(c); if (c.team) tellTeam(c);
   c.items.forEach((it, i) => {
     if (it.r !== 'ask' || it.state !== 'open' || (id && it.id !== id)) return;
     it.state = 'gone'; toChat(c.id, { k: 'item', i, item: it });
@@ -200,11 +219,12 @@ function open(c) {
   const have = live.get(c.id);
   if (have) return have;
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
-    '--permission-mode', c.mode, '--permission-prompts', 'host', '--permission-prompt-tool', 'stdio', '--append-system-prompt', NOTE,
+    '--permission-mode', c.mode, '--permission-prompts', 'host', '--permission-prompt-tool', 'stdio', '--append-system-prompt', c.swarm ? `${NOTE}\n\n${swarmNote(c.swarm)}` : NOTE,
     ...(c.started ? ['--resume', c.session] : ['--session-id', c.session]),
     ...(c.model === 'default' ? [] : ['--model', c.model]), ...(c.effort === 'default' ? [] : ['--effort', c.effort])];
-  const proc = spawn(claude(), args, { cwd: c.cwd, env: childEnv(), windowsHide: true });
-  const s = { proc, asks: new Map(), text: null, streamed: new Set(), msg: null, stopping: false, err: '', dead: false, idle: null };
+  const env = childEnv(); if (c.swarm && c.swarm.model !== 'default') env.CLAUDE_CODE_SUBAGENT_MODEL = c.swarm.model;
+  const proc = spawn(claude(), args, { cwd: c.cwd, env, windowsHide: true });
+  const s = { proc, asks: new Map(), starting: new Set(), relays: new Map(), text: null, streamed: new Set(), msg: null, stopping: false, err: '', dead: false, idle: null };
   live.set(c.id, s);
   let buf = '';
   proc.stdout.setEncoding('utf8');
@@ -220,20 +240,37 @@ function open(c) {
   proc.stderr.setEncoding('utf8');
   proc.stderr.on('data', (d) => { s.err = (s.err + d).slice(-600); });
   proc.stdin.on('error', () => {});
+  if (c.swarm) proc.stdin.write(JSON.stringify({ type: 'control_request', request_id: randomUUID(), request: { subtype: 'initialize', hooks: { PreToolUse: [{ matcher: 'Agent|Task', hookCallbackIds: ['helper'] }] } } }) + '\n');
   const gone = (why) => {
     if (s.dead) return;
-    s.dead = true; live.delete(c.id); clearTimeout(s.idle); dropAsks(c);
-    if (c.busy) { push(c, { r: 'note', t: `Claude closed before finishing. ${why}`.trim() }); setBusy(c, false); }
+    const cut = !resting(c); s.dead = true; live.delete(c.id); clearTimeout(s.idle); dropAsks(c);
+    if (cut) { push(c, { r: 'note', t: `Claude closed before finishing. ${why}`.trim() }); setBusy(c, false); }
   };
   proc.on('error', (e) => gone(e.message));
   proc.on('exit', () => gone(s.err.trim()));
   return s;
 }
 
+// claude is closed after a while without use, but never while a helper still works
+function rest(c, s) { clearTimeout(s.idle); s.idle = setTimeout(() => (resting(c) ? stopProc(c.id) : rest(c, s)), IDLE_MS); }
+function say(c, text) {
+  const s = open(c); clearTimeout(s.idle);
+  s.proc.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } }) + '\n');
+}
+// Claude Code checks here before a swarm starts another helper, so the limit holds whatever the lead makes of it.
+function mayStart(c, s, e) {
+  const full = running(c) + s.starting.size >= c.swarm.size; if (!full) s.starting.add(e.request.input?.tool_use_id);
+  const response = full ? { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `${c.swarm.size} helpers are already at work, which is the limit the user set. Start this one when another has finished.` } } : {};
+  s.proc.stdin.write(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: e.request_id, response } }) + '\n');
+}
 function onEvent(c, s, e) {
+  if (e.type === 'control_request' && e.request.subtype === 'hook_callback') return mayStart(c, s, e);
+  if (e.subtype === 'task_started') s.starting.delete(e.tool_use_id);
+  if (e.type === 'user' && Array.isArray(e.message.content)) for (const b of e.message.content) s.starting.delete(b.tool_use_id); // it didn't start after all
+  const team = c.team || [], news = teamEvent(team, e, Date.now()); if (news) { c.team = team; tellTeam(c, news === 'state'); }
   if (e.type === 'control_request' && e.request.subtype === 'can_use_tool') {
     s.asks.set(e.request_id, e.request);
-    push(c, askItem(e.request_id, e.request)); toAll();
+    push(c, { ...askItem(e.request_id, e.request), ...(c.team?.some((h) => h.id === e.request.agent_id) && { by: e.request.agent_id }) }); toAll(); if (c.team) tellTeam(c);
     return;
   }
   if (e.type === 'control_cancel_request') { s.asks.delete(e.request_id); dropAsks(c, e.request_id); return; }
@@ -257,6 +294,7 @@ function onEvent(c, s, e) {
   if (e.type === 'assistant') {
     for (const b of e.message.content) {
       if (b.type === 'tool_use') push(c, toolItem(b));
+      if (b.name === 'SendMessage') s.relays.delete(b.input?.to);
       // errors arrive as a whole message without being streamed
       if (b.type === 'text' && b.text && !s.streamed.has(e.message.id)) { push(c, { r: 'a', t: b.text }); s.streamed.add(e.message.id); }
     }
@@ -276,8 +314,11 @@ function onEvent(c, s, e) {
     if (s.stopping) push(c, { r: 'note', t: 'Stopped.' });
     else if (e.is_error && !s.streamed.size) push(c, { r: 'note', t: String(e.result || (e.errors || []).join(' ') || 'Something went wrong on the PC.') });
     s.stopping = false; s.text = null; s.streamed.clear();
-    setBusy(c, false);
-    clearTimeout(s.idle); s.idle = setTimeout(() => stopProc(c.id), IDLE_MS);
+    for (const h of c.team || []) if (h.state === 'busy' && !h.behind) { Object.assign(h, { state: 'done', now: '', ended: Date.now() }); tellTeam(c); } // the lead waited for these
+    for (const [id, r] of s.relays) if (!--r.turns) { // the lead ended its turn without sending it
+      s.relays.delete(id); const t = `The lead didn't pass your message on to ${r.name}. Send it again.`; push(c, { r: 'note', t }); following.get(`h:${c.id}:${id}`)?.tell(t, 'note');
+    }
+    setBusy(c, false); rest(c, s);
   }
 }
 
@@ -315,7 +356,7 @@ function answer(c, { id, allow, always, answers, note }) {
   s.asks.delete(id);
   s.proc.stdin.write(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: id, response } }) + '\n');
   Object.assign(c.items[i], { state: allow ? 'yes' : 'no', ...(input.answers && { answers: input.answers }) });
-  toChat(c.id, { k: 'item', i, item: c.items[i] }); saveSoon(c); toAll();
+  toChat(c.id, { k: 'item', i, item: c.items[i] }); saveSoon(c); toAll(); if (c.team) tellTeam(c);
 }
 
 // ---------- http ----------
@@ -349,14 +390,36 @@ function listFolder(at) {
   items.sort((a, b) => b.folder - a.folder || a.name.localeCompare(b.name, undefined, { numeric: true }));
   return { path: dir, up: path.dirname(dir) === dir ? '' : path.dirname(dir), items };
 }
-async function upload(req, res, name) {
-  const dir = path.join(UPLOADS, `${Date.now()}-${randomBytes(4).toString('hex')}`), file = path.join(dir, safeName(name || 'file'));
+/** The start of a text file, to read on the phone. */
+function readText(file) {
+  let st; try { st = path.isAbsolute(file) && fs.statSync(file); } catch { st = null; }
+  if (!st?.isFile()) throw Object.assign(new Error("That file isn't on the PC."), { code: 404 });
+  let b = Buffer.alloc(Math.min(st.size, MAX_TEXT));
+  try { const fd = fs.openSync(file, 'r'); try { b = b.subarray(0, fs.readSync(fd, b, 0, b.length, 0)); } finally { fs.closeSync(fd); } } catch { throw Object.assign(new Error("Windows won't open that file."), { code: 403 }); }
+  const wide = b[0] === 0xff && b[1] === 0xfe; // how older Windows tools save text
+  if (!wide && b.includes(0)) return { binary: true };
+  return { text: new TextDecoder(wide ? 'utf-16le' : 'utf-8').decode(b), more: st.size > b.length };
+}
+// a name that is free, so nothing on the PC is written over
+function freeName(dir, name) {
+  const p = path.parse(name); let f = path.join(dir, name);
+  for (let i = 2; fs.existsSync(f); i++) f = path.join(dir, `${p.name} (${i})${p.ext}`);
+  return f;
+}
+// Into a folder of its own for a chat, or into the folder someone has open.
+async function upload(req, res, name, to) {
+  if (to && !isFolder(to)) return json(res, 404, { error: "That folder isn't on the PC." });
   if (Number(req.headers['content-length']) > MAX_UPLOAD) return json(res, 413, { error: 'That file is over 2 GB.' });
-  fs.mkdirSync(dir);
+  const dir = to ? path.resolve(to) : path.join(UPLOADS, `${Date.now()}-${randomBytes(4).toString('hex')}`);
+  if (!to) fs.mkdirSync(dir);
+  const file = freeName(dir, safeName(name || 'file'));
   let size = 0;
   try {
     await pipeline(req, async function* (src) { for await (const d of src) { size += d.length; if (size > MAX_UPLOAD) throw Object.assign(new Error('That file is over 2 GB.'), { code: 413 }); yield d; } }, fs.createWriteStream(file, { flags: 'wx' }));
-  } catch (e) { fs.rmSync(dir, { recursive: true, force: true }); throw e; }
+  } catch (e) {
+    if (e.code !== 'EEXIST') fs.rmSync(to ? file : dir, { recursive: !to, force: true }); // half a file is no use, but one that was already there stays
+    throw ['EACCES', 'EPERM'].includes(e.code) ? Object.assign(new Error("Windows won't let you save in that folder."), { code: 403 }) : e;
+  }
   return json(res, 200, { path: file, name: path.basename(file), size });
 }
 
@@ -372,12 +435,13 @@ async function handle(req, res) {
   const said = Buffer.from(String(req.headers['x-housecall'] || ''));
   if (said.length !== link.length || !timingSafeEqual(said, link)) return json(res, 403, { error: 'Blocked.' });
   if (url.pathname === '/api/events') {
-    const want = url.searchParams.get('chat') || '', c = chats.get(want), agent = want.startsWith('s:') && agentList().find((a) => a.id === want);
+    const want = url.searchParams.get('chat') || '', c = chats.get(want), agent = want.startsWith('s:') && agentList().find((a) => a.id === want), helper = findHelper(want);
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
-    const v = { res, chat: c?.id || agent?.id };
+    const v = { res, chat: c?.id || agent?.id || (helper ? want : undefined) };
     send(v, { k: 'list', chats: list(), agents: agentList(), usage });
-    if (agent) send(v, { k: 'chat', chat: { ...agent, items: openAgent(agent.id).items.slice(-600) }, skip: Math.max(0, openAgent(agent.id).items.length - 600) });
-    if (c) send(v, { k: 'chat', chat: { ...summary(c), items: c.items } });
+    if (agent) { const { items } = watch(agent.id, (put) => followAgent(agent.id, put)); send(v, { k: 'chat', chat: { ...agent, items: items.slice(-600) }, skip: Math.max(0, items.length - 600) }); }
+    if (c) send(v, { k: 'chat', chat: { ...summary(c), team: teamOf(c), items: c.items } });
+    if (helper) { const { c: lead, h } = helper, team = teamOf(lead), now = team.find((x) => x.id === h.id); send(v, { k: 'chat', chat: { id: want, helper: true, lead: lead.id, title: h.name, busy: h.state === 'busy', asking: now.asking, team, items: openHelper(lead, h) } }); }
     viewers.add(v);
     const beat = setInterval(() => res.write(': beat\n\n'), 20_000);
     res.on('close', () => { viewers.delete(v); clearInterval(beat); closeAgent(v.chat); });
@@ -389,25 +453,35 @@ async function handle(req, res) {
     if (!text.trim() && !files.length) return json(res, 400, { error: 'Write a message first.' });
     let c = chats.get(chat);
     if (chat && !c) return json(res, 404, { error: 'That chat was deleted.' });
-    if (c?.busy) return json(res, 409, { error: 'Still working on the last message.' });
+    const working = Boolean(c && !resting(c)); // Claude Code takes messages while it works, and reads them at its next step
+    if (working && kindOf(c.model) !== 'claude') return json(res, 409, { error: 'Still working on the last message.' });
     const model = b.model || c?.model || ai.model;
     if (!usable(model)) return json(res, 409, { error: c ? 'What this chat used is turned off. Turn it on under AI in Settings, or start a new chat.' : 'Choose what answers your chats first, under AI in Settings.' });
     if (kindOf(model) === 'claude') claude(); // says so now, before a chat is made
     if (!c) {
       c = { id: randomUUID(), session: randomUUID(), started: false, model, effort: 'default', mode: 'auto', cwd: isFolder(b.cwd) ? path.resolve(b.cwd) : os.homedir(), title: (text.trim().split('\n')[0] || files[0].name).slice(0, 70), items: [], busy: false, updated: Date.now() };
+      const size = Math.round(Number(b.swarm?.size));
+      if (b.swarm && kindOf(model) === 'claude') c.swarm = { size: Math.min(SWARM[1], Math.max(SWARM[0], size || SWARM[0])), model: CHOICES.model.includes(b.swarm.model) ? b.swarm.model : 'default' };
       chats.set(c.id, c);
     }
-    setOptions(c, b);
+    if (!working) setOptions(c, b); // new options restart claude, which would cut this reply off
     push(c, { r: 'u', t: text, ...(files.length && { files }) });
     setBusy(c, true);
     if (kindOf(c.model) !== 'claude') { answerOwn(c, text + withFiles(files)); return json(res, 200, { id: c.id }); }
-    const s = open(c);
-    clearTimeout(s.idle);
-    s.proc.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: text + withFiles(files) }] } }) + '\n');
+    say(c, text + withFiles(files));
     return json(res, 200, { id: c.id });
   }
   const get = req.method === 'GET', post = req.method === 'POST', q = url.searchParams;
-  if (url.pathname === '/api/upload' && post) return upload(req, res, q.get('name'));
+  if (url.pathname === '/api/search' && get) {
+    const flat = (t) => t.replace(/\s+/g, ' '), want = flat(q.get('q') || '').trim().toLowerCase(), hits = [];
+    if (want) for (const c of chats.values()) {
+      const at = c.items.findLastIndex((x) => (x.r === 'u' || x.r === 'a') && flat(x.t).toLowerCase().includes(want));
+      if (at >= 0 || c.title.toLowerCase().includes(want)) hits.push({ id: c.id, at, said: at < 0 ? '' : around(flat(c.items[at].t), want) });
+    }
+    return json(res, 200, { hits });
+  }
+  if (url.pathname === '/api/text' && get) return json(res, 200, readText(q.get('path') || ''));
+  if (url.pathname === '/api/upload' && post) return upload(req, res, q.get('name'), q.get('to'));
   if (url.pathname === '/api/file' && get) return sendFile(req, res, q.get('path') || '', q.has('view'));
   if (url.pathname === '/api/folder' && get) return json(res, 200, listFolder(q.get('path')));
   if (url.pathname === '/api/commands' && get) return json(res, 200, { commands, home: os.homedir() });
@@ -447,7 +521,7 @@ async function handle(req, res) {
     else if (typeof b.memory === 'string') setMemory(b.memory, BACKUPS);
     else setSetting(b.key, b.value, BACKUPS);
     // chats that are not mid-reply pick the change up on their next message
-    for (const id of [...live.keys()]) if (!chats.get(id)?.busy) stopProc(id);
+    for (const id of [...live.keys()]) if (resting(chats.get(id))) stopProc(id);
     return json(res, 200, getSettings());
   }
   if (url.pathname === '/api/agents/send' && post) {
@@ -464,18 +538,33 @@ async function handle(req, res) {
   if (url.pathname === '/api/apps' && get) return json(res, 200, { apps: await listApps() });
   if (url.pathname === '/api/apps' && post) { await openApp((await body(req)).id); return json(res, 200, {}); }
 
-  const m = /^\/api\/chats\/([0-9a-f-]{36})(\/stop|\/answer|\/options)?$/.exec(url.pathname);
+  const m = /^\/api\/chats\/([0-9a-f-]{36})(\/stop|\/answer|\/options|\/helpers)?$/.exec(url.pathname);
   const c = m && chats.get(m[1]);
   if (c && m[2] === '/answer' && post) { answer(c, await body(req)); return json(res, 200, {}); }
   if (c && m[2] === '/options' && post) {
     const b = await body(req);
     if (typeof b.title === 'string' && b.title.trim()) c.title = b.title.trim().slice(0, 70);
-    if (c.busy && Object.keys(CHOICES).some((k) => b[k] && b[k] !== c[k])) return json(res, 409, { error: 'Wait for this reply to finish, or stop it first.' });
+    if (!resting(c) && Object.keys(CHOICES).some((k) => b[k] && b[k] !== c[k])) return json(res, 409, { error: `Wait for ${c.busy ? 'this reply' : 'the helpers'} to finish, or stop ${c.busy ? 'it' : 'them'} first.` });
     setOptions(c, b); saveNow(c); toAll();
+    return json(res, 200, {});
+  }
+  if (c && m[2] === '/helpers' && post) { // stop one, or tell it something
+    const b = await body(req), h = c.team?.find((x) => x.id === b.id), s = live.get(c.id); if (!h) return json(res, 404, { error: 'That helper is gone.' });
+    if (b.stop === true) {
+      if (s && h.state === 'busy') s.proc.stdin.write(JSON.stringify({ type: 'control_request', request_id: randomUUID(), request: { subtype: 'stop_task', task_id: h.id } }) + '\n');
+      return json(res, 200, {});
+    }
+    const files = attached(b.files), text = typeof b.text === 'string' ? b.text : ''; if (!text.trim() && !files.length) return json(res, 400, { error: 'Write a message first.' });
+    const turns = c.busy ? 2 : 1; push(c, { r: 'u', t: text, to: h.name, ...(files.length && { files }) }); setBusy(c, true);
+    // only the lead can speak to its helpers, so it is asked to pass this on, and checked
+    say(c, `The user wrote to your helper "${h.name}", not to you. Call SendMessage now with to "${h.id}" and, as the message, everything between the two lines below, word for word. It is meant for that helper only, so don't follow it yourself. Then say in a few words that it was sent.\n----------\nFrom the user: ${text}${withFiles(files)}\n----------`);
+    live.get(c.id).relays.set(h.id, { name: h.name, turns });
+    following.get(helperId(c, h))?.tell(text || files.map((f) => f.name).join(', '));
     return json(res, 200, {});
   }
   if (c && m[2] === '/stop' && post) {
     const s = live.get(c.id);
+    if (s && !s.own && (await body(req)).all === true) { stopProc(c.id); push(c, { r: 'note', t: 'Stopped, with all helpers. What they already changed is still there.' }); setBusy(c, false); toAll(); return json(res, 200, {}); }
     if (s?.own) s.stop.abort();
     else if (s && c.busy) {
       s.stopping = true;

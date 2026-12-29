@@ -2,7 +2,7 @@
 import { $, api, button, confirmBox, el, toast } from './core.js';
 import { ai, aiPart, change, loadAi } from './ai.js';
 
-let data = null, home = {}, push = null, tail = null, tab = 'app', signOut = () => {}, changeAi = () => {};
+let data = null, home = {}, me = {}, push = null, tail = null, tab = 'app', signOut = () => {}, changeAi = () => {};
 export const onChangeAi = (f) => { changeAi = f; };
 export const onSignOut = (f) => { signOut = f; };
 const words = (k) => { const t = k.replace(/([a-z\d])([A-Z])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase()); return t[0] + t.slice(1).replace(/\b([A-Z])(?=[a-z])/g, (c) => c.toLowerCase()); };
@@ -75,7 +75,7 @@ function ownServers() {
 }
 
 const tabs = {
-  app: ['Housecall', () => [...aiPart(() => changeAi()), ...notifications(), ...address(), ...tailscale(), el('h3', '', 'This device'), el('p', 'lead', 'Signing out only affects this device. To change the password, follow the steps in the README.'), el('div', 'actions', button('quiet', 'Sign out', () => signOut()))]],
+  app: ['Housecall', () => [...aiPart(() => changeAi()), ...notifications(), ...address(), ...tailscale(), el('h3', '', 'This device'), el('p', 'lead', 'To change the password, follow the steps in the README.'), el('div', 'actions', button('quiet', 'Sign out here', () => signOut())), ...others()]],
   settings: ['Claude Code', () => {
     const find = el('input', 'field'), list = el('div'); find.type = 'search'; find.placeholder = `Search ${data.settings.length} settings`; find.setAttribute('aria-label', 'Search settings'); find.id = 'find';
     const go = () => {
@@ -104,6 +104,14 @@ const tabs = {
     return [el('p', 'lead', 'The whole file. It can hold keys and tokens, so mind who can see your screen. A copy is kept before every change.'), f, el('div', 'actions', button('main', 'Save file', () => save({ raw: f.value })))];
   }],
 };
+function others() {
+  const n = me.others; if (!n) return [];
+  const go = async () => {
+    if (!await confirmBox(`Sign out ${n > 1 ? `the ${n} other sign-ins` : 'the other sign-in'}? They need the password to come back, and an open screen closes.`, 'Sign out')) return;
+    try { await api('/api/logout', 'POST', { others: true }); me = await api('/api/me'); toast('Only this device is signed in now.'); draw(true); } catch (e) { toast(e.message, true); }
+  };
+  return [el('h3', '', 'Other devices'), el('p', 'lead', `${n > 1 ? `${n} other sign-ins are` : 'One other sign-in is'} still active. Each lasts 30 days. If you lost a phone, end them here, then change the password.`), el('div', 'actions', button('danger', n > 1 ? 'Sign out the others' : 'Sign it out', go))];
+}
 const bytes = (k) => Uint8Array.from(atob(k.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
 function notifications() {
   const top = el('h3', '', 'Notifications'), say = (t) => [top, el('p', 'lead', t)];
@@ -170,7 +178,7 @@ export async function showConfig() {
   $('config-body').replaceChildren(el('p', 'none', 'Reading your settings'));
   try {
     data = await api('/api/settings'); await loadAi();
-    [home, tail, push] = await Promise.all([api('/api/home').catch(() => ({})), api('/api/tailscale').catch(() => null), api('/api/push').then(async (p) => ({ ...p, mine: await (await navigator.serviceWorker?.getRegistration())?.pushManager?.getSubscription() })).catch(() => null)]);
+    [home, me, tail, push] = await Promise.all([api('/api/home').catch(() => ({})), api('/api/me').catch(() => ({})), api('/api/tailscale').catch(() => null), api('/api/push').then(async (p) => ({ ...p, mine: await (await navigator.serviceWorker?.getRegistration())?.pushManager?.getSubscription() })).catch(() => null)]);
     draw();
   } catch (e) { $('config-body').replaceChildren(el('p', 'error', e.message), button('quiet', 'Try again', showConfig)); }
 }
