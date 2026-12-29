@@ -14,10 +14,16 @@ import { fileURLToPath } from 'node:url';
 const AWAY_MS = 24 * 3600_000; // with nobody connected and claude silent for this long, it closes
 const row = (m) => `${JSON.stringify(m)}\n`, fresh = () => randomBytes(24).toString('hex');
 const prove = (key, side, theirs, ours) => createHmac('sha256', key).update(`${side} ${theirs} ${ours}`).digest('hex');
-const proven = (said, want) => { const a = Buffer.from(String(said)), b = Buffer.from(want); return a.length === b.length && timingSafeEqual(a, b); };
-function lines(stream, each) {
+const proven = (said, want) => { if (typeof said !== 'string') return false; const a = Buffer.from(said), b = Buffer.from(want); return a.length === b.length && timingSafeEqual(a, b); };
+const isNonce = (x) => typeof x === 'string' && /^[0-9a-f]{48}$/.test(x);
+const parse = (line) => { try { const m = JSON.parse(line); return m && typeof m === 'object' ? m : null; } catch { return null; } };
+const STRANGER_MS = 5000, STRANGER_MAX = 1000; // how long, and how much, someone may say before proving themselves
+function lines(stream, each, known = () => true) {
   let buf = ''; stream.setEncoding('utf8');
-  stream.on('data', (d) => { buf += d; for (let i; (i = buf.indexOf('\n')) >= 0;) { const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (line) each(line); } });
+  stream.on('data', (d) => {
+    buf += d; for (let i; !stream.destroyed && (i = buf.indexOf('\n')) >= 0;) { const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (line) each(line); }
+    if (!known() && buf.length > STRANGER_MAX) { buf = ''; stream.destroy(); }
+  });
 }
 
 // ---------- the keeper itself ----------
@@ -37,20 +43,20 @@ function keep() {
   p.stdin.on('error', () => {});
   p.on('error', (e) => end(e.message)); p.on('exit', () => setTimeout(() => end(err.trim()), 200)); // its last words can still be on their way
   net.createServer((sock) => {
-    let known = false; const nonce = fresh(); sock.write(row({ nonce }));
-    sock.on('error', () => {}); sock.on('close', () => { if (who === sock) { who = null; wait(); } });
+    let known = false; const nonce = fresh(); const slow = setTimeout(() => sock.destroy(), STRANGER_MS); sock.on('error', () => {}); sock.write(row({ nonce }));
+    sock.on('close', () => { clearTimeout(slow); if (who === sock) { who = null; wait(); } });
     lines(sock, (line) => {
-      let m; try { m = JSON.parse(line); } catch { return sock.destroy(); }
+      const m = parse(line); if (!m) return sock.destroy();
       if (!known) {
-        if (!proven(m.proof, prove(job.key, 'housecall', nonce, m.nonce))) return sock.destroy();
-        known = true; const before = who; who = sock; before?.destroy(); clearTimeout(away); sock.write(row({ proof: prove(job.key, 'keeper', m.nonce, nonce) }));
+        if (!isNonce(m.nonce) || !proven(m.proof, prove(job.key, 'housecall', nonce, m.nonce))) return sock.destroy();
+        known = true; clearTimeout(slow); const before = who; who = sock; before?.destroy(); clearTimeout(away); sock.write(row({ proof: prove(job.key, 'keeper', m.nonce, nonce) }));
         held = held.filter((x) => x.n > m.from); for (const x of held) sock.write(row(x));
         return;
       }
       if (typeof m.in === 'string') p.stdin.write(`${m.in}\n`);
       if (m.ack) saved(m.ack);
       if (m.kill) kill();
-    });
+    }, () => known);
   }).listen(`\\\\.\\pipe\\${job.pipe}`);
   wait();
 }
@@ -75,16 +81,16 @@ export function reach({ pipe, key }, from, on, tries) {
   const write = (m) => { if (sock) sock.write(row(m)); else queue.push(m); };
   const lost = () => { ready(false); if (!over) { over = true; on.gone(''); } };
   (function join(left) {
-    const s = net.connect(`\\\\.\\pipe\\${pipe}`), nonce = fresh(), slow = setTimeout(() => s.destroy(), 5000); let met = false, theirs = '';
+    const s = net.connect(`\\\\.\\pipe\\${pipe}`), nonce = fresh(), slow = setTimeout(() => s.destroy(), STRANGER_MS); let met = false, theirs = '';
     s.on('error', () => {});
     s.on('connect', () => { met = true; });
     s.on('close', () => { clearTimeout(slow); if (met || left <= 1) lost(); else if (!over || queue.length) setTimeout(join, 100, left - 1); });
     lines(s, (line) => {
-      let m; try { m = JSON.parse(line); } catch { return s.destroy(); }
-      if (!theirs) { theirs = String(m.nonce); return s.write(row({ nonce, proof: prove(key, 'housecall', theirs, nonce), from })); }
+      const m = parse(line); if (!m) return s.destroy();
+      if (!theirs) { if (!isNonce(m.nonce)) return s.destroy(); theirs = m.nonce; return s.write(row({ nonce, proof: prove(key, 'housecall', theirs, nonce), from })); }
       if (!sock) { if (!proven(m.proof, prove(key, 'keeper', nonce, theirs))) return s.destroy(); clearTimeout(slow); sock = s; for (const q of queue.splice(0)) s.write(row(q)); return ready(true); }
       if (over) return; if (m.gone === undefined) return on.line(m.n, m.line); over = true; write({ ack: m.n }); on.gone(m.gone);
-    });
+    }, () => Boolean(sock));
   })(tries);
   return { joined, say: (o) => write({ in: JSON.stringify(o) }), ack: (n) => { if (!over) write({ ack: n }); }, end: () => { over = true; write({ kill: true }); } };
 }
