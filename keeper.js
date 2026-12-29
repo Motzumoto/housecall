@@ -1,17 +1,20 @@
 // Runs Claude Code for one chat, apart from Housecall, so the chat keeps working when Housecall is updated, restarted or crashes.
 // server.js starts a copy of this file from outside the program folder, which an update replaces, and talks to it over a named pipe.
 // Keep what goes over the pipe the same: after an update, a new server.js talks to keepers that were already running.
-//   to the keeper: { key, from } first, then { in } a line for claude, { ack } everything up to there is saved, { kill }
-//   from it:       { n, line } what claude said, or { n, gone } when claude ended and why
+//   first          the keeper says { nonce }, Housecall { nonce, proof, from }, the keeper { proof }. Each proves it has the key without sending it.
+//   to the keeper  { in } a line for claude, { ack } everything up to there is saved, { kill }
+//   from it        { n, line } what claude said, or { n, gone } when claude ended and why
 import net from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const AWAY_MS = 24 * 3600_000; // with nobody connected and claude silent for this long, it closes
-const row = (m) => `${JSON.stringify(m)}\n`;
+const row = (m) => `${JSON.stringify(m)}\n`, fresh = () => randomBytes(24).toString('hex');
+const prove = (key, side, theirs, ours) => createHmac('sha256', key).update(`${side} ${theirs} ${ours}`).digest('hex');
+const proven = (said, want) => { const a = Buffer.from(String(said)), b = Buffer.from(want); return a.length === b.length && timingSafeEqual(a, b); };
 function lines(stream, each) {
   let buf = ''; stream.setEncoding('utf8');
   stream.on('data', (d) => { buf += d; for (let i; (i = buf.indexOf('\n')) >= 0;) { const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (line) each(line); } });
@@ -20,7 +23,6 @@ function lines(stream, each) {
 // ---------- the keeper itself ----------
 function keep() {
   const job = JSON.parse(process.env.HOUSECALL_KEEP); delete process.env.HOUSECALL_KEEP; // claude doesn't get to see it
-  const key = Buffer.from(job.key);
   // shortcut: what Housecall hasn't saved yet waits in memory. Put it in a file if chats ever run for days without Housecall.
   let held = [], n = 0, who = null, err = '', over = false, away = null;
   const p = spawn(job.exe, job.args, { cwd: job.cwd, env: process.env, windowsHide: true });
@@ -35,13 +37,13 @@ function keep() {
   p.stdin.on('error', () => {});
   p.on('error', (e) => end(e.message)); p.on('exit', () => setTimeout(() => end(err.trim()), 200)); // its last words can still be on their way
   net.createServer((sock) => {
-    let known = false;
+    let known = false; const nonce = fresh(); sock.write(row({ nonce }));
     sock.on('error', () => {}); sock.on('close', () => { if (who === sock) { who = null; wait(); } });
     lines(sock, (line) => {
       let m; try { m = JSON.parse(line); } catch { return sock.destroy(); }
       if (!known) {
-        const said = Buffer.from(String(m.key)); if (said.length !== key.length || !timingSafeEqual(said, key)) return sock.destroy();
-        known = true; const before = who; who = sock; before?.destroy(); clearTimeout(away);
+        if (!proven(m.proof, prove(job.key, 'housecall', nonce, m.nonce))) return sock.destroy();
+        known = true; const before = who; who = sock; before?.destroy(); clearTimeout(away); sock.write(row({ proof: prove(job.key, 'keeper', m.nonce, nonce) }));
         held = held.filter((x) => x.n > m.from); for (const x of held) sock.write(row(x));
         return;
       }
@@ -67,17 +69,22 @@ export function startKeeper(home, job, env) {
   const dir = keeperFolder(home);
   spawn(path.join(dir, 'node.exe'), [path.join(dir, 'keeper.mjs')], { cwd: dir, env: { ...env, HOUSECALL_KEEP: JSON.stringify(job) }, detached: true, windowsHide: true, stdio: 'ignore' }).on('error', (e) => console.error('keeper:', e.message)).unref();
 }
-/** Connects to a keeper and hears everything after number `from`. joined says whether it was there. */
+/** Connects to a keeper and hears everything after number `from`. joined says whether it was there. Nothing is sent or believed before it has proven itself. */
 export function reach({ pipe, key }, from, on, tries) {
   let sock = null, over = false, ready; const queue = [], joined = new Promise((yes) => { ready = yes; });
   const write = (m) => { if (sock) sock.write(row(m)); else queue.push(m); };
   const lost = () => { ready(false); if (!over) { over = true; on.gone(''); } };
   (function join(left) {
-    const s = net.connect(`\\\\.\\pipe\\${pipe}`); let up = false;
+    const s = net.connect(`\\\\.\\pipe\\${pipe}`), nonce = fresh(), slow = setTimeout(() => s.destroy(), 5000); let met = false, theirs = '';
     s.on('error', () => {});
-    s.on('connect', () => { up = true; sock = s; s.write(row({ key, from })); for (const m of queue.splice(0)) s.write(row(m)); ready(true); });
-    s.on('close', () => { if (up || left <= 1) lost(); else if (!over || queue.length) setTimeout(join, 100, left - 1); });
-    lines(s, (line) => { if (over) return; const m = JSON.parse(line); if (m.gone === undefined) return on.line(m.n, m.line); over = true; write({ ack: m.n }); on.gone(m.gone); });
+    s.on('connect', () => { met = true; });
+    s.on('close', () => { clearTimeout(slow); if (met || left <= 1) lost(); else if (!over || queue.length) setTimeout(join, 100, left - 1); });
+    lines(s, (line) => {
+      let m; try { m = JSON.parse(line); } catch { return s.destroy(); }
+      if (!theirs) { theirs = String(m.nonce); return s.write(row({ nonce, proof: prove(key, 'housecall', theirs, nonce), from })); }
+      if (!sock) { if (!proven(m.proof, prove(key, 'keeper', nonce, theirs))) return s.destroy(); clearTimeout(slow); sock = s; for (const q of queue.splice(0)) s.write(row(q)); return ready(true); }
+      if (over) return; if (m.gone === undefined) return on.line(m.n, m.line); over = true; write({ ack: m.n }); on.gone(m.gone);
+    });
   })(tries);
   return { joined, say: (o) => write({ in: JSON.stringify(o) }), ack: (n) => { if (!over) write({ ack: n }); }, end: () => { over = true; write({ kill: true }); } };
 }

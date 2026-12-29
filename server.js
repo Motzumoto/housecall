@@ -177,7 +177,7 @@ function setBusy(c, busy) {
 }
 
 // ---------- names ----------
-// After a reply, a small model says whether the name still fits. It is the provider that chat already uses, and it only sees the ends of the last few messages.
+// After a reply, a small model says whether the name still fits. It only sees the ends of the last few messages, and it is always a provider that has answered this chat before.
 const naming = new Set(); let today = { day: '', n: 0 }, failed = 0; // shortcut: the count starts over with Housecall
 const askClaude = (system, text) => new Promise((yes, no) => {
   const p = execFile(claude(), ['-p', '--model', 'haiku', '--effort', 'low', '--safe-mode', '--tools', '', '--no-session-persistence', '--output-format', 'text', '--system-prompt', system], { cwd: DATA, env: childEnv(), windowsHide: true, timeout: 60_000 }, (e, out, err) => (e ? no(new Error((err || out || e.message).trim().slice(0, 200))) : yes(out)));
@@ -185,7 +185,7 @@ const askClaude = (system, text) => new Promise((yes, no) => {
 });
 async function nameChat(c) {
   const mine = c.items.filter((x) => x.r === 'u' && !x.to).length, day = new Date().toDateString(), now = c.auto ? c.title : '', kind = kindOf(c.model);
-  if (!ai.naming || c.named || naming.has(c.id) || c.nameAt === mine || failed >= 3 || !usable(c.model) || !c.items.some((x) => x.r === 'a' && x.t.trim())) return;
+  if (!ai.naming || c.named || naming.has(c.id) || c.nameAt === mine || failed >= 3 || !usable(c.model) || (kind !== 'claude' && c.at !== confOf(kind).url) || !c.items.some((x) => x.r === 'a' && x.t.trim())) return;
   if (today.day !== day) today = { day, n: 0 }; if (++today.n > NAMES_A_DAY) return;
   naming.add(c.id);
   try {
@@ -230,7 +230,7 @@ function stopProc(id) {
 // A chat without Claude Code runs right here, one reply at a time.
 function answerOwn(c, text) {
   const s = { own: true, stop: new AbortController(), asks: new Map(), dead: false };
-  live.set(c.id, s);
+  live.set(c.id, s); c.at = confOf(kindOf(c.model)).url; // who has seen this chat
   (c.msgs ||= []).push({ role: 'user', content: text });
   reply(c, confOf(kindOf(c.model)), s, {
     push: (item) => push(c, item),

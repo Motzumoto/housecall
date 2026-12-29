@@ -140,6 +140,13 @@ const { afterFail, loginWait } = await import('./lib.js');
   const one = reach(at, 0, on, 100); one.say({ hi: 1 }); assert(await one.joined); await until(() => got.some((x) => x[1].heard === '{"hi":1}'));
   assert.equal(got.find((x) => x[1].heard)[1].secret, null); // claude never sees the key to its own pipe
   let refused = false; const wrong = reach({ ...at, key: 'x'.repeat(64) }, 0, { line: () => assert.fail('spoke to a stranger'), gone: () => { refused = true; } }, 1); await wrong.joined; await until(() => refused);
+  { // someone else answering at that address learns nothing and is not believed, whether it plays along, stays silent or repeats what it was sent
+    const net = await import('node:net'), heard = [], fake = (name, act) => new Promise((r) => { const s = net.createServer((c) => { c.on('error', () => {}); c.setEncoding('utf8'); c.on('data', (d) => { heard.push(d); act(c, d); }); c.write('{"nonce":"abc"}\n'); }).listen(`\\\\.\\pipe\\${name}`, () => r(s)); });
+    for (const [i, act] of [(c) => c.write('{"proof":"nope"}\n{"n":1,"line":"{}"}\n'), (c, d) => c.write(d), (c) => c.write('rubbish\n')].entries()) {
+      const name = `${at.pipe}-fake${i}`, s = await fake(name, act); let let_go = false; const f = reach({ pipe: name, key: at.key }, 0, { line: () => assert.fail('believed a stranger'), gone: () => { let_go = true; } }, 1); f.say({ secret: 'message' }); assert.equal(await f.joined, false); assert(let_go); s.close();
+    }
+    assert(heard.length >= 3 && !heard.join('').includes(at.key) && !heard.join('').includes('secret'));
+  }
   const mark = last; await sleep(400); ended = null; const two = reach(at, mark, on, 3); await two.joined; await until(() => ended === ''); // the first one is let go when a new Housecall connects
   await until(() => got.at(-1)[0] > mark + 12); const after = got.slice(got.findLastIndex((x) => x[0] === mark + 1)).map((x) => x[0]); assert.deepEqual(after, after.map((_, i) => mark + 1 + i)); // in order, from exactly where it was
   ended = null; two.ack(last); two.say({ bye: 1 }); await until(() => ended !== null); assert.equal(ended, 'went home');
