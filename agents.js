@@ -8,7 +8,7 @@ import { readEntry } from './lib.js';
 
 const HOME = path.join(os.homedir(), '.claude');
 const HOST = process.env.HOUSECALL_HOST || path.join(process.env.ProgramFiles, 'Housecall', 'housecall-host.exe');
-const TAIL = 2_500_000; // how far back to read; transcripts run to hundreds of megabytes
+const TAIL = 2_500_000, MOST = TAIL * 12; // how far back to read; transcripts run to hundreds of megabytes
 const bad = (message, code = 409) => Object.assign(new Error(message), { code });
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 const files = new Map(); // session id -> transcript path
@@ -44,6 +44,19 @@ export const followAgent = (id, put) => follow(() => transcript(id), put);
 /** said: [{ at, t, r }], what the user told this helper. Claude Code doesn't put that in the transcript, so it is kept with its place in it. */
 export const followHelper = (session, helper, said, put) => follow(() => helperFile(session, helper), put, said);
 
+/** Where to start reading a long transcript: far enough back for a good piece of talk, since a few pictures can fill megabytes. */
+export function startOf(file, size, replies = 40) {
+  const fd = fs.openSync(file, 'r'); let from = size;
+  try {
+    while (from > 0 && size - from < MOST && replies > 0) {
+      const to = from; from = Math.max(0, to - TAIL);
+      const b = Buffer.alloc(to - from); fs.readSync(fd, b, 0, b.length, from);
+      for (const line of b.toString('latin1').split('\n')) if (line.includes('"type":"assistant"') && line.includes('"type":"text"')) replies--;
+    }
+  } finally { fs.closeSync(fd); }
+  return from;
+}
+
 /** Follows one transcript. put(i, item) is called for every new or changed item. */
 function follow(find, put, said) {
   const items = [], tools = new Map(), helper = Boolean(said); let at = 0, rest = Buffer.alloc(0), file = null, started = false, count = 0, next = 0;
@@ -55,7 +68,7 @@ function follow(find, put, said) {
     let size; try { size = fs.statSync(file).size; } catch { return; }
     if (size < at) { at = 0; rest = Buffer.alloc(0); }
     if (size === at) return;
-    let from = at, cut = false; const tail = helper ? TAIL * 12 : TAIL; if (!started && size - at > tail) { from = size - tail; cut = true; } // a helper's file also holds every request it made
+    const from = started ? at : helper ? Math.max(0, size - MOST) : startOf(file, size), cut = !started && from > 0; // a helper's file also holds every request it made
     const b = Buffer.alloc(size - from), fd = fs.openSync(file, 'r');
     try { at = from + fs.readSync(fd, b, 0, b.length, from); } finally { fs.closeSync(fd); }
     let all = Buffer.concat([rest, b]); if (cut) all = all.subarray(all.indexOf(10) + 1);

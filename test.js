@@ -230,4 +230,16 @@ const { afterFail, loginWait } = await import('./lib.js');
   assert(card.title.startsWith('files delete') && card.detail.includes('path')); // nothing is hidden behind a friendly field
 }
 
+// pictures at the end of a session don't push the talk out of view
+{
+  const { startOf } = await import('./agents.js'), fs = await import('node:fs'), os = await import('node:os'), dir = fs.mkdtempSync(`${os.tmpdir()}\\hc-long-`), file = `${dir}\\a.jsonl`;
+  const said = `${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'hello' }] } })}\n`, seen = `${JSON.stringify({ type: 'user', message: { content: [{ type: 'image', data: 'A'.repeat(1_500_000) }] } })}\n`;
+  const old = 'x\n'.repeat(20_000_000), all = old + said.repeat(50) + seen.repeat(5);
+  fs.writeFileSync(file, all);
+  const from = startOf(file, all.length);
+  assert(from <= old.length && from > 0); // all of the talk, without reading the whole file
+  fs.writeFileSync(file, said); assert.equal(startOf(file, said.length), 0);
+  fs.rmSync(dir, { recursive: true });
+}
+
 console.log('ok');
