@@ -11,6 +11,8 @@
 [hidden] { display: none !important; }
 html { height: 100%; overflow: hidden; background: var(--night); }
 body { position: fixed; left: 0; top: var(--vt, 0); width: 100%; height: var(--vh, 100dvh); overflow: hidden; background: var(--night); }
+/* iPhone icons added while the page still ran under the status bar leave that bar out of dvh. html is sized too: a fixed body alone is reported not to be drawn past it. */
+@media (display-mode: standalone) { html { height: min(100lvh, 100dvh + env(safe-area-inset-top)); } body { height: var(--vh, min(100lvh, 100dvh + env(safe-area-inset-top))); } }
 body { color: var(--text); font: 400 .97rem/1.65 'Instrument Sans', system-ui, sans-serif; -webkit-text-size-adjust: 100%; overscroll-behavior: none; }
 button, input, textarea, select { font: inherit; color: inherit; }
 button { cursor: pointer; background: none; border: 0; border-radius: 4px; transition: background-color .2s, border-color .2s, color .2s, transform .1s; -webkit-tap-highlight-color: transparent; }
@@ -356,7 +358,7 @@ dialog.ask { width: min(380px, calc(100vw - 40px)); padding: 22px; } dialog.ask 
   #shade { display: block; position: absolute; inset: 0; z-index: 9; background: #060401c4; opacity: 0; pointer-events: none; transition: opacity .3s; }
   #app.menu #shade { opacity: 1; pointer-events: auto; }
   .menu { display: grid; }
-  header { padding: env(safe-area-inset-top) 6px 0; } #team { padding: 0 12px 0 16px; }
+  header { position: sticky; top: 0; padding: env(safe-area-inset-top) 6px 0; background: var(--night); } /* iOS blurs the top of the page unless a solid bar is stuck there */ #team { padding: 0 12px 0 16px; }
   #log { padding: 20px 16px; }
   #compose { padding: 0 10px max(10px, env(safe-area-inset-bottom)); }
   .typing #compose, .typing #typing { padding-bottom: 8px; }
