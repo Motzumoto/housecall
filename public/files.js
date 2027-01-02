@@ -1,6 +1,7 @@
 // Browse the PC's folders: open or download a file, hand it to Claude, or pick a folder for a chat.
 import { api, button, el, fileUrl, icon, isPicture, sendFile, sheet, size, toast } from './core.js';
 import { md } from './md.js';
+import { view } from './viewer.js';
 
 const remembered = () => { try { return localStorage.getItem('folder') || ''; } catch { return ''; } };
 const isMedia = (n) => /\.(pdf|mp4|mov|mp3)$/i.test(n);
@@ -10,7 +11,7 @@ const day = (t) => { const d = new Date(t); return d.toLocaleDateString(undefine
 export function openFile(path, onUse) {
   const name = path.split(/[\\/]/).pop();
   const box = sheet(name);
-  if (isPicture(name)) { const i = el('img', 'peek'); i.alt = name; i.src = fileUrl(path, true); i.onerror = () => i.replaceWith(el('p', 'error', "That picture couldn't be opened.")); box.inside.append(i); }
+  if (isPicture(name)) { const i = el('img', 'peek'); i.alt = name; i.src = fileUrl(path, true); const b = button('whole', '', () => view([{ url: i.getAttribute('src'), name }])); b.setAttribute('aria-label', `${name}, full screen`); b.append(i); i.onerror = () => b.replaceWith(el('p', 'error', "That picture couldn't be opened.")); box.inside.append(b); }
   const row = el('div', 'actions');
   const link = (text, view, cls) => { const a = el('a', cls, text); a.href = fileUrl(path, view); if (view) { a.target = '_blank'; a.rel = 'noopener'; } else a.download = name; return a; };
   if (isMedia(name)) row.append(link('Open', true, 'main'));

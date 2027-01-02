@@ -162,6 +162,36 @@ pre { overflow-x: auto; padding: 12px 13px; } pre code { white-space: pre; overf
 #to-lead svg { width: 17px; height: 17px; }
 .seen { display: block; margin: 2px 0 12px 14px; max-width: calc(100% - 14px); } .seen .peek { max-height: 300px; margin: 0; background: var(--wall-2); }
 
+/* pictures a message names */
+.shots { display: grid; justify-items: start; gap: 8px; margin: 8px 0; white-space: normal; }
+.shot { display: block; max-width: 100%; padding: 0; overflow: hidden; border-radius: 6px; background: var(--wall); }
+.shot.waiting { width: 100%; height: 220px; }
+.shot img { display: block; max-width: 100%; height: auto; max-height: 420px; object-fit: cover; object-position: top; }
+.me.has-shots { width: 90%; }
+#scroll img, .sheet img.peek { cursor: zoom-in; } .sheet .whole { display: block; width: 100%; padding: 0; }
+.holding { background-color: color-mix(in srgb, var(--lamp) 7%, transparent); transition: background-color .35s; }
+.me.holding { background-color: color-mix(in srgb, var(--lamp) 12%, var(--wall-2)); }
+/* a finger holds a message for its menu, so selecting happens in the sheet. Code and tables keep iPhone's own. */
+@media (hover: none) { #log > :is(.me, .it, .peer) { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; } #log > .it :is(pre, .table, a) { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; } }
+.choose { white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
+
+/* a picture over everything */
+.viewer { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; border: 0; border-radius: 0; background: transparent; overflow: hidden; overscroll-behavior: none; }
+@media (display-mode: standalone) { .viewer { height: min(100lvh, 100dvh + env(safe-area-inset-top)); } }
+.viewer::backdrop { background: transparent; }
+.viewer[open] { animation: fade .2s; }
+@keyframes fade { from { opacity: 0; } }
+.viewer::before { content: ''; position: absolute; inset: 0; background: #060503; opacity: var(--seen, 1); }
+.stage { position: absolute; inset: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); overflow: hidden; touch-action: none; }
+.track { display: flex; height: 100%; transition: transform .28s cubic-bezier(.2, .8, .2, 1); }
+.slide { flex: 0 0 100%; min-width: 0; height: 100%; display: flex; align-items: center; justify-content: center; }
+.slide img { max-width: 100%; max-height: 100%; user-select: none; transition: transform .25s cubic-bezier(.2, .8, .2, 1); }
+.viewer.held :is(.track, .slide img) { transition: none; }
+.viewer-top { position: absolute; left: 0; right: 0; top: 0; display: flex; justify-content: space-between; align-items: center; padding: calc(env(safe-area-inset-top) + 6px) calc(env(safe-area-inset-right) + 10px) 6px calc(env(safe-area-inset-left) + 10px); pointer-events: none; color: var(--soft); font-size: .9rem; }
+.viewer-top button { pointer-events: auto; background: color-mix(in srgb, var(--wall-2) 80%, transparent); color: var(--text); border-radius: 6px; }
+.viewer-top button:disabled { opacity: .4; }
+.viewer-top span:not(:empty) { padding: 3px 10px; border-radius: 6px; background: color-mix(in srgb, var(--wall-2) 80%, transparent); color: var(--text); }
+
 /* composer */
 #compose { position: relative; }
 #compose > #down { position: absolute; left: 50%; bottom: calc(100% + 12px); translate: -50% 0; z-index: 2; width: 44px; height: 44px; margin: 0; display: grid; place-items: center; background: var(--wall-2); border: 1px solid color-mix(in srgb, var(--lamp) 34%, transparent); box-shadow: 0 8px 26px #0009; }

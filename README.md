@@ -30,6 +30,8 @@ The house is the chat list. Each window is a chat: **lit** while Claude works, *
 - Send another message while Claude works. It reads it at its next step.
 - Pick the model, effort, permission mode and folder for each chat.
 - Attach photos and files up to 2 GB. Tap a path in a reply to read that file.
+- A picture file named in a reply or in your message shows right there. Tap any picture to see it full screen, zoom in, and share it or save it to your photos. Sharing needs [https](#https-and-notifications), otherwise it downloads.
+- Hold a message, or right-click it, to copy it, reply to one part of it or select its words.
 - Chats name themselves after what they are working on, and the list says where each one is. Type a name to keep your own, or turn it off in Settings.
 - Search everything said in your chats. Each chat keeps its own unsent draft.
 
@@ -59,6 +61,8 @@ The house is the chat list. Each window is a chat: **lit** while Claude works, *
 - Edit Claude Code's settings, CLAUDE.md, plugins and MCP servers.
 - Get a notification when a chat needs you or finishes. This needs [an https address](#https-and-notifications).
 - There is a cat.
+- The app icon shows how many chats need you or finished since you last opened them. This needs notifications turned on.
+- On an iPhone, the Home Screen app opens on the house instead of a dark screen.
 
 ![Typing into the PC's calculator from the phone](docs/typing.png)
 

@@ -23,7 +23,7 @@ export function listAgents() {
     const was = found.get(s.sessionId);
     if (!was || was.startedAt < s.startedAt) found.set(s.sessionId, s);
   }
-  return [...found.values()].sort((a, b) => a.startedAt - b.startedAt).map((s) => ({ id: `s:${s.sessionId}`, pid: s.pid, title: s.name || path.basename(s.cwd), cwd: s.cwd, status: s.status, busy: s.status === 'busy', asking: s.status === 'waiting', updated: s.statusUpdatedAt || s.startedAt, agent: true }));
+  return [...found.values()].sort((a, b) => a.startedAt - b.startedAt).map((s) => ({ id: `s:${s.sessionId}`, pid: s.pid, title: s.name || path.basename(s.cwd), cwd: s.cwd, status: s.status, busy: s.status === 'busy', asking: s.status === 'waiting', updated: s.statusUpdatedAt || s.startedAt, began: s.startedAt, agent: true }));
 }
 const find = (id) => { const a = listAgents().find((x) => x.id === id); if (!a) throw bad('That session has closed.', 404); return a; };
 

@@ -29,6 +29,25 @@ assert(md('https://example.com/a').includes('>example.com/a</a>'));
 { const u = `https://example.com/${'long/'.repeat(20)}end`, h = md(u); assert(h.includes(`href="${u}"`) && h.includes('…') && !h.includes(`>${u}`)); } // shortened to read, whole to follow
 assert(md('snake_case_name 2*3*4').includes('snake_case_name 2*3*4'));
 
+{ // picture files a text names
+  const { findPictures, whole } = await import('./public/pics.js'), f = (t) => findPictures(t);
+  assert.deepEqual(f('See `C:\\a\\b c.png` and D:/x/y.JPEG.'), ['C:\\a\\b c.png', 'D:/x/y.JPEG']);
+  assert.deepEqual(f('Files I attached, saved on this PC:\nC:\\up\\1\\IMG_1.png\nC:\\up\\2\\IMG_2.webp\nC:\\up\\1\\IMG_1.png'), ['C:\\up\\1\\IMG_1.png', 'C:\\up\\2\\IMG_2.webp']);
+  assert.deepEqual(f('C:\\v2.1 final.gif'), ['C:\\v2.1 final.gif']);
+  for (const t of ['\\\\server\\share\\a.png', '//server/share/a.png', '\\\\?\\C:\\a.png', '\\\\?\\UNC\\server\\a.png', 'https://x.test/a.png', 'file:///C:/a.png', 'a.png', '.\\a.png', 'C:a.png',
+    'C:\\a.png.exe', 'C:\\a.pngx', 'C:\\a.svg', 'C:\\a\\n.txt and chart.png', '```\nC:\\a.png\n```', '~~~\nC:\\a.png']) assert.deepEqual(f(t), [], t);
+  assert.deepEqual(f('<img src=x onerror=1> C:\\<b>.png "C:\\q.png"'), ['C:\\q.png']);
+  const b = (s) => Uint8Array.from(s, (c) => c.charCodeAt(0));
+  assert(whole(b('\x89PNG....IEND....')) && !whole(b('\x89PNG....IDAT....')) && whole(b('\xff\xd8..\xff\xd9')) && !whole(b('\xff\xd8....')) && whole(b('GIF89a..;')) && whole(b('RIFF\x04\x00\x00\x00WEBP')) && !whole(b('RIFF\x40\x00\x00\x00WEBP')));
+}
+{ // the number on the app icon
+  const { unread } = await import('./lib.js'), looked = { since: 100, at: { seen: 500, asked: 500 } };
+  const row = (id, more) => ({ id, updated: 200, busy: false, asking: false, ...more });
+  assert.equal(unread([row('new'), row('old', { updated: 50 }), row('seen'), row('seen', { updated: 600 }), row('busy', { busy: true }), row('shell', { status: 'shell' })], looked), 2);
+  assert.equal(unread([row('ask', { asking: true, busy: true }), row('asked', { asking: true, busy: true, askedAt: 900 }), row('asked', { asking: true }), row('fresh', { began: 199 }), row('worked', { updated: 9000, began: 100 })], looked), 3);
+  assert.equal(unread([row('a'), row('b')], looked, ['a']), 1);
+}
+
 const { readEntry } = await import('./lib.js');
 const user = (content, more) => readEntry({ type: 'user', message: { content }, ...more });
 assert.deepEqual(user('hi <system-reminder>secret</system-reminder>'), [{ r: 'u', t: 'hi' }]);

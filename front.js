@@ -87,7 +87,7 @@ function passOn(req, res) {
 
 async function handle(req, res) {
   const url = new URL(req.url, 'http://x'), from = req.socket.remoteAddress, post = req.method === 'POST', safe = Boolean(req.socket.encrypted);
-  res.setHeader('Content-Security-Policy', "default-src 'self'; media-src 'self' blob: mediastream:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' blob:; media-src 'self' blob: mediastream:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
   // stops other websites from reaching this page through the visitor's browser

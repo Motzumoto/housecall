@@ -3,7 +3,10 @@ self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener('push', (e) => {
   let m = {}; try { m = e.data.json(); } catch { /* a push with no text still has to show something */ }
-  e.waitUntil(self.registration.showNotification(m.title || 'Housecall', { body: m.body || '', icon: '/icon-180.png', data: { id: m.id }, ...(m.id && { tag: m.id, renotify: true }) }));
+  e.waitUntil(Promise.all([
+    self.registration.showNotification(m.title || 'Housecall', { body: m.body || '', icon: '/icon-180.png', data: { id: m.id }, ...(m.id && { tag: m.id, renotify: true }) }),
+    m.badge === undefined ? null : self.navigator.setAppBadge?.(m.badge)?.catch(() => {}),
+  ]));
 });
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();

@@ -17,7 +17,8 @@ export function s(tag, attrs, parent) {
 }
 const ICONS = {
   stop: 'M8 8h8v8H8z', menu: 'M4 7h16M4 12h16M4 17h10', x: 'M6 6l12 12M18 6 6 18', bin: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13', plus: 'M12 5v14M5 12h14', folder: 'M3 6h6l2 2h10v11H3z', file: 'M6 3h8l4 4v14H6zM14 3v4h4',
-  screen: 'M3 5h18v12H3zM9 21h6M12 17v4', dials: 'M4 7h10M18 7h2M4 17h2M10 17h10M14 5h4v4h-4zM6 15h4v4H6z', keys: 'M3 7h18v11H3zM7 11h.01M11 11h.01M15 11h.01M8 15h8', more: 'M5 12h.01M12 12h.01M19 12h.01', down: 'm7 10 5 5 5-5', up: 'M12 19V5m-6 6 6-6 6 6', swap: 'M4 8h13l-3-3M20 16H7l3 3', fit: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
+  screen: 'M3 5h18v12H3zM9 21h6M12 17v4',
+  share: 'M12 15V4M8 8l4-4 4 4M7 11H5v9h14v-9h-2', save: 'M12 4v11m-4-4 4 4 4-4M5 20h14', copy: 'M8 8h11v12H8zM5 16V4h11', reply: 'm9 6-5 5 5 5M4 11h10a6 6 0 0 1 6 6v2', select: 'M9 4h6M9 20h6M12 4v16', dials: 'M4 7h10M18 7h2M4 17h2M10 17h10M14 5h4v4h-4zM6 15h4v4H6z', keys: 'M3 7h18v11H3zM7 11h.01M11 11h.01M15 11h.01M8 15h8', more: 'M5 12h.01M12 12h.01M19 12h.01', down: 'm7 10 5 5 5-5', up: 'M12 19V5m-6 6 6-6 6 6', swap: 'M4 8h13l-3-3M20 16H7l3 3', fit: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
 };
 export function icon(name) { const v = s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }); s('path', { d: ICONS[name] }, v); return v; }
 export function button(cls, text, onclick, iconName) {
@@ -50,6 +51,14 @@ export function sendFile(file, onstep, to) {
   });
   xhr.open('POST', `/api/upload?name=${encodeURIComponent(file.name)}${to ? `&to=${encodeURIComponent(to)}` : ''}`); xhr.setRequestHeader('Content-Type', 'application/octet-stream'); xhr.send(file);
   return { done, stop: () => xhr.abort() };
+}
+
+/** Puts text on the clipboard. Says whether it worked. */
+export async function copy(text) {
+  // plain http pages have no clipboard API, so fall back to selecting and copying
+  try { await navigator.clipboard.writeText(text); return true; } catch {
+    const t = el('textarea', 'copybox'); t.value = text; t.readOnly = true; document.body.append(t); t.select(); const ok = document.execCommand('copy'); t.remove(); return ok;
+  }
 }
 
 // ---------- sheets ----------

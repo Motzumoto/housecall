@@ -171,6 +171,12 @@ export function changes(seen, all, now) {
   return out;
 }
 
+// The number on the app icon: chats that wait for an answer or finished, and weren't opened since.
+// looked: { since, at: { id: when } }. open: the ones on a screen right now.
+export const unread = (all, looked, open = []) => all.filter((a) => !open.includes(a.id)
+  && (a.asking || (!a.busy && a.status !== 'shell' && !(a.updated - a.began < 5000))) // a session that was only just opened hasn't finished anything
+  && Math.max(a.updated, a.askedAt || 0) > (looked.at[a.id] ?? looked.since)).length;
+
 // The end of a conversation as one line for a notification. Empty when there is nothing worth saying.
 export function lastWords(items, needs) {
   const x = needs ? items.findLast((i) => i.r === 'ask' || i.r === 't') : items.findLast((i) => i.r === 'a' || i.r === 'note');

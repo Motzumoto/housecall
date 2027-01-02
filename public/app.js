@@ -1,9 +1,11 @@
 import { md } from './md.js';
-import { $, api, button, confirmBox, el, fileUrl, icon, isPicture, s, sendFile, sheet, size, still, swipe, toast, touch, whenSignedOut } from './core.js';
+import { $, api, button, confirmBox, copy, el, fileUrl, icon, isPicture, s, sendFile, sheet, size, still, swipe, toast, touch, whenSignedOut } from './core.js';
 import { browse, openFile } from './files.js';
 import { showScreen, hideScreen } from './screen.js';
 import { choices, onChangeAi, onSignOut, showConfig } from './config.js';
 import { makeCat } from './cat.js';
+import { again, forget, open as openPicture, picturesIn, sayWithPictures } from './viewer.js';
+import { holds } from './hold.js';
 import { ai, anyAi, kindOf, loadAi, modelList, modelName, setUpAi } from './ai.js';
 
 const EFFORTS = [['default', 'Default'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'Extra high'], ['max', 'Max']];
@@ -103,7 +105,7 @@ function fillStep(d, it) {
   if (word) sum.append(el('em', '', word));
   d.replaceChildren(sum, el('pre', '', detail(it), it.out ? el('code', '', `${it.diff ? '' : '\n'}\n${it.out}`) : null), ...Array.from({ length: it.pics || 0 }, (_, i) => {
     const picture = () => { const p = el('img', 'peek'); p.alt = it.pics > 1 ? `Picture ${i + 1} of ${it.pics}, ${it.label}` : it.label; p.loading = 'lazy'; p.src = `/api/picture?chat=${encodeURIComponent(chat.id)}&step=${encodeURIComponent(it.id)}&n=${i}`; p.onerror = () => p.replaceWith(el('p', 'none', 'This picture is no longer kept.')); return p; };
-    const b = button('seen', '', () => sheet(it.label, picture())); b.append(picture()); return b;
+    const b = button('seen', '', () => openPicture(b, '.seen', d)), p = picture(); b.pic = { url: p.getAttribute('src'), name: `${it.label.replace(/[^\w .-]+/g, ' ').trim().slice(0, 60) || 'picture'}${i ? ` ${i + 1}` : ''}` }; b.append(p); return b;
   }));
 }
 async function reply(it, data, card) {
@@ -165,7 +167,7 @@ const foldAll = () => $('log').querySelectorAll('.steps').forEach(foldSteps);
 function draw(i) {
   const it = chat.items[i];
   if (nodes[i]) {
-    if (it.r === 'a') nodes[i].innerHTML = md(it.t); // md() escapes everything it is given
+    if (it.r === 'a') { nodes[i].innerHTML = md(it.t); picturesIn(nodes[i]); } // md() escapes everything it is given
     if (it.r === 't') { fillStep(nodes[i], it); foldSteps(nodes[i].closest('.steps')); }
     if (it.r === 'ask') { const n = request(it); nodes[i].replaceWith(n); nodes[i] = n; }
     return;
@@ -174,18 +176,19 @@ function draw(i) {
   if (it.r === 'u') {
     if (it.files) {
       $('log').append(el('div', 'sent-files', ...it.files.map((f) => {
-        const b = button(isPicture(f.name) ? 'photo' : 'doc', '', () => openFile(f.path));
-        if (isPicture(f.name)) { const p = el('img'); p.src = fileUrl(f.path, true); p.alt = f.name; p.loading = 'lazy'; p.onload = () => { if (stick) $('scroll').scrollTop = $('scroll').scrollHeight; }; b.append(p); } else b.append(icon('file'), el('span', '', f.name), el('small', '', size(f.size)));
+        const b = button(isPicture(f.name) ? 'photo' : 'doc', '', () => (b.pic ? openPicture(b, '.photo', b.parentElement) : openFile(f.path)));
+        if (isPicture(f.name)) { const p = el('img'); b.pic = { url: fileUrl(f.path, true), name: f.name }; p.src = b.pic.url; p.alt = f.name; p.loading = 'lazy'; p.onload = () => { if (stick) $('scroll').scrollTop = $('scroll').scrollHeight; }; b.append(p); } else b.append(icon('file'), el('span', '', f.name), el('small', '', size(f.size)));
         return b;
       })));
     }
     if (!it.t.trim()) { nodes[i] = $('log').lastElementChild; return; }
-    n = el('div', 'me', it.to ? el('b', '', `To ${it.to}`) : null, it.t);
+    n = el('div', 'me', it.to ? el('b', '', `To ${it.to}`) : null);
+    sayWithPictures(n, it.t);
   }
   if (it.r === 'note') n = el('p', 'note', it.t);
   if (it.r === 'peer') n = el('div', 'peer', el('b', '', `From ${it.from}`), el('p', '', it.t));
   if (it.r === 'ask') n = request(it);
-  if (it.r === 'a') { n = el('div', 'it'); n.innerHTML = md(it.t); }
+  if (it.r === 'a') { n = el('div', 'it'); n.innerHTML = md(it.t); picturesIn(n); }
   if (it.r === 't') {
     n = el('details'); fillStep(n, it);
     let box = $('log').lastElementChild;
@@ -193,6 +196,7 @@ function draw(i) {
     box.append(n); nodes[i] = n;
     return;
   }
+  if (n.matches('.me, .it, .peer')) n.tabIndex = 0; // for holding it with the keyboard
   nodes[i] = n; $('log').append(n);
 }
 function drawAll() {
@@ -206,8 +210,11 @@ function drawAll() {
   } else { chat.items.forEach((_, i) => draw(i)); foldAll(); }
   settle();
 }
+let wasBusy = false;
 function settle() {
   const busy = Boolean(chat?.busy), last = chat?.items.at(-1);
+  if (wasBusy && !busy) again();
+  wasBusy = busy;
   $('log').querySelector('.live')?.classList.remove('live');
   clearTail(); $('log').querySelector('.carry-on')?.remove();
   if (last?.cut && !busy && !chat.helper) $('log').append(el('div', 'carry-on', button('main', 'Carry on', async (e) => { e.target.disabled = true; try { await api('/api/send', 'POST', { chat: chat.id, text: 'You were cut off. Check what was finished, then carry on where you left off.' }); } catch (x) { toast(x.message, true); e.target.disabled = false; } })));
@@ -296,12 +303,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.
 document.addEventListener('click', async (e) => { // also in files opened from the PC
   if (e.target.matches('.path-link')) return openFile(e.target.textContent, usePath);
   if (!e.target.matches('.copy')) return;
-  const b = e.target, text = b.closest('.code').querySelector('code').textContent;
-  // plain http pages have no clipboard API, so fall back to selecting and copying
-  let ok = false;
-  try { await navigator.clipboard.writeText(text); ok = true; } catch {
-    const t = el('textarea', 'copybox'); t.value = text; t.readOnly = true; document.body.append(t); t.select(); ok = document.execCommand('copy'); t.remove();
-  }
+  const b = e.target, ok = await copy(b.closest('.code').querySelector('code').textContent);
   b.textContent = ok ? 'Copied' : "Couldn't copy"; setTimeout(() => { b.textContent = 'Copy'; }, 1800);
 });
 
@@ -333,6 +335,7 @@ function connect() {
     const m = JSON.parse(e.data);
     if (m.k === 'list') {
       chats = m.chats; agents = m.agents || []; drawUsage(m.usage);
+      if (m.badge !== undefined) navigator.setAppBadge?.(m.badge).catch(() => {}); // the number on the app icon
       const c = lookup(chat?.id);
       if (chat?.id && !c) { if (chat.agent) toast(`${chat.title || 'That session'} has closed.`); return go(null, true); }
       if (c && chat.items) { const was = `${chat.busy}${chat.asking}`; Object.assign(chat, c); if (was !== `${c.busy}${c.asking}`) chat.items.forEach((it, i) => { if (it.r === 't' && it.ok === null) draw(i); }); settle(); }
@@ -380,6 +383,7 @@ function lookup(id) {
 function go(id, stay, at = -1) {
   const c = lookup(id), left = stay && chat ? { text: $('text').value, tray } : null;
   if (left) dropDraft(draftKey());
+  forget();
   chat = c ? { ...c, items: [], ...(c.helper && { team: chat?.team }) } : null; jump = at; loadDraft(); drawTeam();
   if (left && !$('text').value && !tray.length) { $('text').value = left.text; tray = left.tray; drawTray(); grow(); } // that chat is gone, but not what was being typed
   if (!c) opts = fresh();
@@ -409,6 +413,13 @@ function usePath(path) {
   if (place !== 'room') show('room');
   const t = $('text'); t.value = `${t.value}${t.value && !/\s$/.test(t.value) ? ' ' : ''}\`${path}\` `; grow(); t.focus();
 }
+// part of a message, as a short quote to answer under
+function quote(part) {
+  const t = $('text'), q = part.replace(/\s+/g, ' ').trim();
+  t.value = `${t.value}${t.value && !t.value.endsWith('\n') ? '\n' : ''}> ${q.length > 160 ? `${q.slice(0, 158).trimEnd()}…` : q}\n`;
+  grow(); t.focus(); t.setSelectionRange(t.value.length, t.value.length); t.scrollTop = t.scrollHeight;
+}
+holds($('log'), (node) => chat?.items[nodes.indexOf(node)]?.t, quote);
 function hints() {
   const m = /^\/([\w:.-]*)$/.exec($('text').value), hits = m && !chat?.helper && kindOf(opts.model) === 'claude' ? commands.filter((c) => c.toLowerCase().includes(m[1].toLowerCase())).slice(0, 30) : [];
   $('hints').hidden = !hits.length;
@@ -614,6 +625,7 @@ new ResizeObserver(refloat).observe($('compose'));
 let setup = false;
 async function gate() {
   source?.close(); source = null; moth.hide(); cat.hide(); hideScreen();
+  navigator.clearAppBadge?.().catch(() => {});
   for (const d of document.querySelectorAll('dialog')) d.close();
   let me; try { me = await api('/api/me'); } catch { me = { needsSetup: false, down: true }; }
   if (me.signedIn) return enter();

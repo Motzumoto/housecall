@@ -8,7 +8,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import { randomUUID, randomBytes, timingSafeEqual } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { Console } from 'node:console';
-import { toolItem, askItem, safeName, changes, lastWords, httpCode, around, teamEvent, swarmNote, resultOf, NAMER, nameAsk, readName, firstTitle, gist } from './lib.js';
+import { toolItem, askItem, safeName, changes, lastWords, httpCode, around, unread, teamEvent, swarmNote, resultOf, NAMER, nameAsk, readName, firstTitle, gist } from './lib.js';
 import { reply, askOnce, listModels, cleanUrl, kindOf } from './ai.js';
 import { makeMcp, readServers, aboutServer } from './mcp.js';
 import { startKeeper, reach } from './keeper.js';
@@ -122,7 +122,7 @@ const helperId = (c, h) => `h:${c.id}:${h.id}`;
 function findHelper(id) { const m = /^h:([0-9a-f-]{36}):(\w+)$/.exec(id), c = m && chats.get(m[1]), h = c?.team?.find((x) => x.id === m[2]); return h ? { c, h } : null; }
 // one line on where a chat is: the step it is at, or how its last reply starts
 const lineOf = (c) => { if (c.items.at(-1)?.cut) return 'Cut off. Open it to carry on'; if (!c.busy) return gist(c.items); const x = c.items.findLast((i) => i.r === 't' || i.r === 'u'); return x?.r === 't' ? x.label.slice(0, 90) : ''; };
-const summary = (c) => ({ line: lineOf(c), named: c.named, ...(c.swarm && { swarm: true }), ...(c.team && { helpers: [running(c), c.team.length] }), ...(running(c) && { status: 'shell' }), id: c.id, title: c.title, model: c.model, effort: c.effort, mode: c.mode, cwd: c.cwd, started: c.started, updated: c.updated, busy: c.busy, asking: waitingOn(c) });
+const summary = (c) => ({ line: lineOf(c), named: c.named, ...(c.swarm && { swarm: true }), ...(c.team && { helpers: [running(c), c.team.length] }), ...(running(c) && { status: 'shell' }), id: c.id, title: c.title, model: c.model, effort: c.effort, mode: c.mode, cwd: c.cwd, started: c.started, updated: c.updated, busy: c.busy, asking: waitingOn(c), ...(c.askedAt && { askedAt: c.askedAt }) });
 let usage = null, usageAt = 0, commands = [];
 // sessions in a terminal never report their usage here, but a status line script can keep it in this file
 const LIMITS = path.join(os.homedir(), '.claude', 'state', 'usage-limits.json');
@@ -136,7 +136,14 @@ function usageNow() {
 const list = () => [...chats.values()].sort((a, b) => b.updated - a.updated).map(summary);
 const send = (v, msg) => v.res.write(`data: ${JSON.stringify(msg)}\n\n`);
 const toChat = (id, msg) => { for (const v of viewers) if (v.chat === id) send(v, msg); };
-const toAll = () => { const msg = { k: 'list', chats: list(), agents: agentList(), usage: usageNow() }; for (const v of viewers) send(v, msg); };
+// when each chat was last on a screen, for the number on the app icon
+const LOOKED = path.join(DATA, 'looked.json');
+let looked; try { looked = JSON.parse(fs.readFileSync(LOOKED, 'utf8')); } catch { looked = { since: Date.now(), at: {} }; writeJson(LOOKED, looked); }
+const rowOf = (chat) => (chat?.startsWith('h:') ? chat.split(':')[1] : chat); // a helper belongs to its lead's row
+function look(chat) { if (!chat) return; looked.at[rowOf(chat)] = Date.now(); writeJson(LOOKED, looked); }
+const badge = (rows) => unread(rows, looked, [...viewers].map((v) => rowOf(v.chat)));
+const listNow = () => { const all = list(), agents = agentList(); return { k: 'list', chats: all, agents, usage: usageNow(), badge: badge([...agents, ...all]) }; };
+const toAll = () => { const msg = listNow(); for (const v of viewers) send(v, msg); };
 
 let listTimer = null;
 const toAllSoon = () => { listTimer ??= setTimeout(() => { listTimer = null; toAll(); }, 2000); };
@@ -151,10 +158,11 @@ setInterval(() => {
   const agents = agentList(), now = JSON.stringify(agents);
   if (now !== agentsNow) { agentsNow = now; toAll(); }
   if (!phones.any()) return seen.clear();
-  for (const a of changes(seen, [...agents, ...list()], Date.now())) {
+  const rows = [...agents, ...list()];
+  for (const a of changes(seen, rows, Date.now())) {
     if ([...viewers].some((v) => v.chat === a.id)) continue; // already looking at it
     let body = 'It closed before finishing.'; if (!a.closed) try { body = lastWords(a.agent ? recent(a.id) : chats.get(a.id).items, a.needs); } catch (e) { console.error('notification text:', e.message); body = a.needs ? 'It has a question for you.' : 'Finished.'; }
-    if (body) phones.tell({ id: a.id, title: a.needs ? `${a.title} needs you` : a.title, body }, a.needs);
+    if (body) phones.tell({ id: a.id, title: a.needs ? `${a.title} needs you` : a.title, body, badge: badge(rows) }, a.needs);
   }
 }, 1500).unref();
 function watch(id, begin) {
@@ -175,6 +183,7 @@ function closeAgent(id) { if (id && following.has(id) && ![...viewers].some((v) 
 
 function push(c, item) {
   c.items.push(item);
+  if (item.r === 'ask') c.askedAt = Date.now();
   toChat(c.id, { k: 'item', i: c.items.length - 1, item });
   saveSoon(c); if (item.r === 't') toAllSoon();
   return c.items.length - 1;
@@ -481,13 +490,15 @@ async function handle(req, res) {
     const want = url.searchParams.get('chat') || '', c = chats.get(want), agent = want.startsWith('s:') && agentList().find((a) => a.id === want), helper = findHelper(want);
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
     const v = { res, chat: c?.id || agent?.id || (helper ? want : undefined) };
-    send(v, { k: 'list', chats: list(), agents: agentList(), usage: usageNow() });
+    look(v.chat);
+    send(v, listNow());
     if (agent) { const { items } = watch(agent.id, (put) => followAgent(agent.id, put)); send(v, { k: 'chat', chat: { ...agent, items: items.slice(-600) }, skip: Math.max(0, items.length - 600) }); }
     if (c) send(v, { k: 'chat', chat: { ...summary(c), team: teamOf(c), items: c.items } });
     if (helper) { const { c: lead, h } = helper, team = teamOf(lead), now = team.find((x) => x.id === h.id); send(v, { k: 'chat', chat: { id: want, helper: true, lead: lead.id, title: h.name, busy: h.state === 'busy', asking: now.asking, team, items: openHelper(lead, h) } }); }
     viewers.add(v);
+    if (v.chat) toAll(); // opening it takes it off the count
     const beat = setInterval(() => res.write(': beat\n\n'), 20_000);
-    res.on('close', () => { viewers.delete(v); clearInterval(beat); closeAgent(v.chat); });
+    res.on('close', () => { viewers.delete(v); clearInterval(beat); closeAgent(v.chat); look(v.chat); });
     return;
   }
   if (url.pathname === '/api/send' && req.method === 'POST') {
