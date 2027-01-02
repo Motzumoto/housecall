@@ -123,11 +123,20 @@ function findHelper(id) { const m = /^h:([0-9a-f-]{36}):(\w+)$/.exec(id), c = m 
 // one line on where a chat is: the step it is at, or how its last reply starts
 const lineOf = (c) => { if (c.items.at(-1)?.cut) return 'Cut off. Open it to carry on'; if (!c.busy) return gist(c.items); const x = c.items.findLast((i) => i.r === 't' || i.r === 'u'); return x?.r === 't' ? x.label.slice(0, 90) : ''; };
 const summary = (c) => ({ line: lineOf(c), named: c.named, ...(c.swarm && { swarm: true }), ...(c.team && { helpers: [running(c), c.team.length] }), ...(running(c) && { status: 'shell' }), id: c.id, title: c.title, model: c.model, effort: c.effort, mode: c.mode, cwd: c.cwd, started: c.started, updated: c.updated, busy: c.busy, asking: waitingOn(c) });
-let usage = null, commands = [];
+let usage = null, usageAt = 0, commands = [];
+// sessions in a terminal never report their usage here, but a status line script can keep it in this file
+const LIMITS = path.join(os.homedir(), '.claude', 'state', 'usage-limits.json');
+function usageNow() {
+  try {
+    const f = JSON.parse(fs.readFileSync(LIMITS, 'utf8'));
+    if (f.ts > usageAt) return Object.fromEntries(Object.entries(f).filter(([, v]) => v?.reset).map(([k, v]) => [k, { used: v.used / 100, resets: v.reset }]));
+  } catch { /* most people don't have one */ }
+  return usage;
+}
 const list = () => [...chats.values()].sort((a, b) => b.updated - a.updated).map(summary);
 const send = (v, msg) => v.res.write(`data: ${JSON.stringify(msg)}\n\n`);
 const toChat = (id, msg) => { for (const v of viewers) if (v.chat === id) send(v, msg); };
-const toAll = () => { const msg = { k: 'list', chats: list(), agents: agentList(), usage }; for (const v of viewers) send(v, msg); };
+const toAll = () => { const msg = { k: 'list', chats: list(), agents: agentList(), usage: usageNow() }; for (const v of viewers) send(v, msg); };
 
 let listTimer = null;
 const toAllSoon = () => { listTimer ??= setTimeout(() => { listTimer = null; toAll(); }, 2000); };
@@ -309,7 +318,7 @@ function onEvent(c, s, e) {
     return;
   }
   if (e.type === 'control_cancel_request') { s.asks.delete(e.request_id); dropAsks(c, e.request_id); return; }
-  if (e.type === 'rate_limit_event') usage = Object.fromEntries(Object.entries(e.rate_limit_info?.unifiedWindows || {}).map(([k, v]) => [k, { used: v.utilization, resets: v.resetsAt }]));
+  if (e.type === 'rate_limit_event') { usage = Object.fromEntries(Object.entries(e.rate_limit_info?.unifiedWindows || {}).map(([k, v]) => [k, { used: v.utilization, resets: v.resetsAt }])); usageAt = Date.now() / 1000; }
   if (e.parent_tool_use_id) return; // a helper agent's own chatter
   if (e.type === 'system' && e.subtype === 'init' && e.slash_commands) { const no = new Set(e.terminal_slash_commands || []); commands = e.slash_commands.filter((x) => !no.has(x)).sort(); }
   if (e.type === 'system' && e.subtype === 'init' && !c.started) { c.started = true; c.session = e.session_id; saveSoon(c); }
@@ -472,7 +481,7 @@ async function handle(req, res) {
     const want = url.searchParams.get('chat') || '', c = chats.get(want), agent = want.startsWith('s:') && agentList().find((a) => a.id === want), helper = findHelper(want);
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
     const v = { res, chat: c?.id || agent?.id || (helper ? want : undefined) };
-    send(v, { k: 'list', chats: list(), agents: agentList(), usage });
+    send(v, { k: 'list', chats: list(), agents: agentList(), usage: usageNow() });
     if (agent) { const { items } = watch(agent.id, (put) => followAgent(agent.id, put)); send(v, { k: 'chat', chat: { ...agent, items: items.slice(-600) }, skip: Math.max(0, items.length - 600) }); }
     if (c) send(v, { k: 'chat', chat: { ...summary(c), team: teamOf(c), items: c.items } });
     if (helper) { const { c: lead, h } = helper, team = teamOf(lead), now = team.find((x) => x.id === h.id); send(v, { k: 'chat', chat: { id: want, helper: true, lead: lead.id, title: h.name, busy: h.state === 'busy', asking: now.asking, team, items: openHelper(lead, h) } }); }

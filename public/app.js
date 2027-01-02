@@ -89,7 +89,7 @@ async function askDelete(c) {
 }
 function drawUsage(u) {
   const names = { five_hour: ['5 hours', { hour: 'numeric', minute: '2-digit' }], seven_day: ['this week', { weekday: 'short', hour: 'numeric' }] };
-  const bits = Object.entries(u || {}).filter(([k, v]) => names[k] && Number.isFinite(v.used)).map(([k, v]) => `${Math.round(v.used * 100)}% ${names[k][0]}${v.resets ? `, resets ${new Date(v.resets * 1000).toLocaleString(undefined, names[k][1])}` : ''}`);
+  const bits = Object.entries(u || {}).filter(([k, v]) => names[k] && Number.isFinite(v.used) && !(v.resets * 1000 < Date.now())).map(([k, v]) => `${Math.round(v.used * 100)}% ${names[k][0]}${v.resets ? `, resets ${new Date(v.resets * 1000).toLocaleString(undefined, names[k][1])}` : ''}`);
   $('usage').textContent = `Claude usage: ${bits.join('\n')}`; $('usage').hidden = !bits.length;
 }
 
